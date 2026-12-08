@@ -1,0 +1,6 @@
+{
+  "name": "Nodal Circuit Lab",
+  "description": "Interactive DC circuit grid editor and Modified Nodal Analysis solver that computes every node voltage and branch current.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,771 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Circuits Hub</title>
+    <meta
+      name="description"
+      content="Interactive DC circuit grid editor and Modified Nodal Analysis solver that computes every node voltage and branch current."
+    />
+    <meta property="og:title" content="Circuits Hub" />
+    <meta
+      property="og:description"
+      content="Interactive DC circuit grid editor and Modified Nodal Analysis solver that computes every node voltage and branch current."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="top-bar">
+        <div class="brand-cluster">
+          <a href="/" class="brand-title">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="5" cy="12" r="2.2" />
+                <circle cx="19" cy="12" r="2.2" />
+                <path d="M7.2 12H9l1.5-4 3 8 1.5-4h1.8" />
+              </svg>
+            </span>
+            <span>Circuits Hub</span>
+          </a>
+          <span id="header-status" class="header-status is-idle" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="header-status-text">Ready</span>
+          </span>
+        </div>
+
+        <nav class="top-nav" aria-label="Circuit presets and grid actions">
+          <button type="button" class="nav-link" id="preset-series-btn">
+            Series Example
+          </button>
+          <button type="button" class="nav-link" id="preset-parallel-btn">
+            Parallel Example
+          </button>
+          <button type="button" class="nav-link nav-link-subtle" id="clear-grid-btn">
+            Clear Grid
+          </button>
+        </nav>
+
+        <div class="top-actions">
+          <button type="button" class="btn-stop" id="stop-btn" disabled>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <rect x="2" y="2" width="8" height="8" rx="1.5" />
+            </svg>
+            <span>Stop</span>
+          </button>
+          <button type="button" class="btn-primary" id="run-btn">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M4 2.8a.75.75 0 0 1 1.14-.64l8.5 5.2a.75.75 0 0 1 0 1.28l-8.5 5.2A.75.75 0 0 1 4 13.2V2.8Z" />
+            </svg>
+            <span>Run</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="tool-rail" aria-label="Components Library and inspector">
+          <section class="panel-section">
+            <h2 class="section-heading">Components Library</h2>
+            <div class="tool-grid" role="group" aria-label="Placement tools">
+              <button
+                type="button"
+                class="tool-btn"
+                data-tool="voltage_source"
+                aria-pressed="false"
+              >
+                <span class="tool-glyph" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <circle cx="12" cy="12" r="8" />
+                    <path d="M12 8v4M10 10h4M10 15.5h4" />
+                  </svg>
+                </span>
+                <span class="tool-name">DC Source</span>
+                <span class="tool-key">1</span>
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-tool="resistor"
+                aria-pressed="false"
+              >
+                <span class="tool-glyph" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 12h3l2-5 3 10 3-10 3 10 2-5h4" />
+                  </svg>
+                </span>
+                <span class="tool-name">Resistor</span>
+                <span class="tool-key">2</span>
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-tool="wire"
+                aria-pressed="false"
+              >
+                <span class="tool-glyph" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                    <circle cx="5" cy="12" r="2" fill="currentColor" />
+                    <path d="M7 12h10" />
+                    <circle cx="19" cy="12" r="2" fill="currentColor" />
+                  </svg>
+                </span>
+                <span class="tool-name">Wire</span>
+                <span class="tool-key">3</span>
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-tool="ground"
+                aria-pressed="false"
+              >
+                <span class="tool-glyph" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M12 4v8M5 12h14M8 16h8M10.5 20h3" />
+                  </svg>
+                </span>
+                <span class="tool-name">Ground</span>
+                <span class="tool-key">4</span>
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-tool="dmm"
+                aria-pressed="false"
+              >
+                <span class="tool-glyph" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="5" y="3" width="14" height="18" rx="2.5" />
+                    <rect x="8" y="6" width="8" height="5" rx="1" />
+                    <circle cx="12" cy="15.5" r="2.2" />
+                  </svg>
+                </span>
+                <span class="tool-name">DMM</span>
+                <span class="tool-key">5</span>
+              </button>
+              <button
+                type="button"
+                class="tool-btn tool-btn-danger"
+                data-tool="delete"
+                aria-pressed="false"
+              >
+                <span class="tool-glyph" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+                  </svg>
+                </span>
+                <span class="tool-name">Delete</span>
+                <span class="tool-key">6</span>
+              </button>
+            </div>
+            <p class="tool-hint" id="tool-hint">
+              Click any component on the grid to select, drag, or edit its value.
+            </p>
+          </section>
+
+          <section class="panel-section inspector-section" aria-label="Selected component inspector">
+            <h2 class="section-heading">Component Properties</h2>
+            <div id="inspector-empty" class="empty-note">
+              Select a DC voltage source or resistor on the grid to edit its value, flip polarity, or remove it.
+            </div>
+
+            <form id="inspector-form" class="inspector-form" hidden>
+              <div class="prop-meta">
+                <span id="insp-id" class="prop-id">R1</span>
+                <span aria-hidden="true">·</span>
+                <span id="insp-type" class="prop-type">Resistor</span>
+              </div>
+
+              <div class="prop-coords" id="insp-coords">(3, 2) → (5, 2)</div>
+
+              <div class="field-group" id="insp-value-group">
+                <label for="insp-value" id="insp-value-label" class="field-label">
+                  Resistance (Ω)
+                </label>
+                <div class="input-row">
+                  <input
+                    id="insp-value"
+                    type="number"
+                    step="any"
+                    class="field-input"
+                  />
+                  <span id="insp-unit" class="field-unit">Ω</span>
+                </div>
+              </div>
+
+              <div class="inspector-actions">
+                <button
+                  type="button"
+                  id="insp-flip-btn"
+                  class="btn-secondary"
+                  hidden
+                >
+                  Flip Polarity (+/−)
+                </button>
+                <button
+                  type="button"
+                  id="insp-delete-btn"
+                  class="btn-danger"
+                >
+                  Remove Component
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel-section saved-section" aria-label="Saved circuits">
+            <h2 class="section-heading">Saved Circuits</h2>
+
+            <div class="field-group">
+              <label for="save-name-input" class="field-label">Circuit Name</label>
+              <input
+                id="save-name-input"
+                type="text"
+                class="field-input save-name-input"
+                placeholder="e.g. Voltage Divider"
+                maxlength="60"
+              />
+            </div>
+
+            <div class="saved-actions">
+              <button type="button" id="save-new-btn" class="btn-secondary">
+                Save New
+              </button>
+              <button
+                type="button"
+                id="update-saved-btn"
+                class="btn-secondary"
+                disabled
+              >
+                Update
+              </button>
+            </div>
+
+            <div id="save-error" class="save-error" role="alert" hidden></div>
+            <div id="save-status" class="save-status">Unsaved workspace</div>
+
+            <div id="saved-empty" class="empty-note">
+              No saved circuits yet. Enter a name and click Save New to keep your work.
+            </div>
+            <ul id="saved-list" class="saved-list" hidden></ul>
+          </section>
+        </aside>
+
+        <section class="stage-column" aria-label="Circuit schematic grid">
+          <div class="stage-header">
+            <h1 class="stage-title">Schematic Grid</h1>
+            <div class="stage-meta" id="stage-meta">
+              <span id="grid-size-meta">Infinite grid</span>
+              <span aria-hidden="true">·</span>
+              <span id="component-count">7 items</span>
+            </div>
+          </div>
+
+          <div class="canvas-frame">
+            <div class="canvas-floating-toolbar" role="toolbar" aria-label="Schematic canvas controls">
+              <div class="toolbar-edit-group" role="group" aria-label="Edit history commands">
+                <button
+                  type="button"
+                  id="undo-btn"
+                  class="toolbar-action-btn"
+                  title="Undo (Ctrl+Z)"
+                  aria-label="Undo"
+                  disabled
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 14 4 9l5-5" />
+                    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+                  </svg>
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  id="redo-btn"
+                  class="toolbar-action-btn"
+                  title="Redo (Ctrl+Y)"
+                  aria-label="Redo"
+                  disabled
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m15 14 5-5-5-5" />
+                    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+                  </svg>
+                  <span>Redo</span>
+                </button>
+                <button
+                  type="button"
+                  id="delete-all-btn"
+                  class="toolbar-action-btn toolbar-danger-btn"
+                  title="Delete all components"
+                  aria-label="Delete all components"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+                  </svg>
+                  <span>Delete All</span>
+                </button>
+              </div>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <div class="zoom-controls">
+                <button
+                  type="button"
+                  id="zoom-out-btn"
+                  class="toolbar-icon-btn"
+                  aria-label="Zoom out"
+                  title="Zoom out"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  id="zoom-reset-btn"
+                  class="toolbar-zoom-readout"
+                  aria-label="Reset zoom to 100%"
+                  title="Reset zoom to 100%"
+                >
+                  100%
+                </button>
+                <button
+                  type="button"
+                  id="zoom-in-btn"
+                  class="toolbar-icon-btn"
+                  aria-label="Zoom in"
+                  title="Zoom in"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  id="center-view-btn"
+                  class="toolbar-action-btn"
+                  aria-label="Center view on circuit"
+                  title="Center view on circuit (Home)"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+                  </svg>
+                  <span>Center</span>
+                </button>
+              </div>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <button
+                type="button"
+                id="flow-toggle-btn"
+                class="toolbar-flow-btn"
+                aria-pressed="true"
+                title="Toggle animated current flow visualization"
+              >
+                <span class="flow-btn-dot" aria-hidden="true"></span>
+                <span>Current Flow</span>
+              </button>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <span id="cursor-coords" class="toolbar-coords">Pointer: —</span>
+            </div>
+
+            <div class="canvas-viewport">
+              <svg
+                id="circuit-svg"
+                class="circuit-svg"
+                viewBox="0 0 1032 712"
+                role="img"
+                aria-label="Interactive DC circuit schematic grid"
+                data-testid="circuit-grid"
+              ></svg>
+            </div>
+
+            <div class="canvas-legend" aria-label="Grid interaction shortcuts">
+              Drag item to move | Click to edit | Right-click to delete | Drag empty grid to pan | Scroll to zoom
+            </div>
+
+            <div
+              id="node-hover-tooltip"
+              class="node-hover-tooltip"
+              role="status"
+              aria-live="polite"
+              hidden
+            ></div>
+          </div>
+        </section>
+
+        <aside class="results-column" aria-label="Digital multimeter and nodal analysis results">
+          <section id="dmm-panel" class="dmm-panel" aria-label="Digital Multimeter" hidden>
+            <div class="dmm-header">
+              <div class="dmm-title-group">
+                <h2 class="section-heading">Digital Multimeter</h2>
+                <span id="dmm-mode-label" class="dmm-mode-label">DC Volts</span>
+              </div>
+              <button
+                type="button"
+                id="dmm-close-btn"
+                class="text-action-btn"
+                aria-label="Close Digital Multimeter"
+              >
+                Close
+              </button>
+            </div>
+
+            <div class="dmm-bench">
+              <div class="dmm-probe-dock" aria-label="Multimeter test probes">
+                <div class="dmm-probe-slot" id="dmm-red-slot">
+                  <button
+                    type="button"
+                    id="dmm-red-probe-handle"
+                    class="dmm-probe-handle is-red"
+                    data-probe="pos"
+                    title="Drag Red (+) probe onto circuit"
+                    aria-label="Drag Red (+) probe onto circuit"
+                  >
+                    <svg class="dmm-probe-svg" viewBox="0 0 28 118" aria-hidden="true">
+                      <polygon points="14,2 16.5,19 11.5,19" fill="#cbd5e1" stroke="#64748b" stroke-width="0.8" />
+                      <path d="M10.5,19 L17.5,19 L19,32 L9,32 Z" fill="#dc2626" />
+                      <rect x="6.5" y="32" width="15" height="4" rx="1.5" fill="#b91c1c" />
+                      <rect x="9.5" y="36" width="9" height="62" rx="2.5" fill="#dc2626" />
+                      <line x1="14" y1="45" x2="14" y2="53" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" />
+                      <line x1="10" y1="49" x2="18" y2="49" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" />
+                      <path d="M10,98 L18,98 L16.5,114 L11.5,114 Z" fill="#991b1b" />
+                    </svg>
+                    <span class="dmm-probe-badge is-red">+</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="dmm-detach-pos-btn"
+                    class="dmm-probe-detach"
+                    title="Return Red probe to dock"
+                    aria-label="Return Red probe to dock"
+                    hidden
+                  >
+                    ×
+                  </button>
+                  <span id="dmm-pos-coords" class="dmm-probe-coord">Dock</span>
+                </div>
+
+                <div class="dmm-probe-slot" id="dmm-black-slot">
+                  <button
+                    type="button"
+                    id="dmm-black-probe-handle"
+                    class="dmm-probe-handle is-black"
+                    data-probe="neg"
+                    title="Drag Black (−) probe onto circuit"
+                    aria-label="Drag Black (−) probe onto circuit"
+                  >
+                    <svg class="dmm-probe-svg" viewBox="0 0 28 118" aria-hidden="true">
+                      <polygon points="14,2 16.5,19 11.5,19" fill="#cbd5e1" stroke="#64748b" stroke-width="0.8" />
+                      <path d="M10.5,19 L17.5,19 L19,32 L9,32 Z" fill="#27272a" />
+                      <rect x="6.5" y="32" width="15" height="4" rx="1.5" fill="#18181b" />
+                      <rect x="9.5" y="36" width="9" height="62" rx="2.5" fill="#27272a" />
+                      <line x1="10.5" y1="49" x2="17.5" y2="49" stroke="#e2e8f0" stroke-width="1.6" stroke-linecap="round" />
+                      <path d="M10,98 L18,98 L16.5,114 L11.5,114 Z" fill="#18181b" />
+                    </svg>
+                    <span class="dmm-probe-badge is-black">−</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="dmm-detach-neg-btn"
+                    class="dmm-probe-detach"
+                    title="Return Black probe to dock"
+                    aria-label="Return Black probe to dock"
+                    hidden
+                  >
+                    ×
+                  </button>
+                  <span id="dmm-neg-coords" class="dmm-probe-coord">Dock</span>
+                </div>
+              </div>
+
+              <div class="dmm-chassis">
+                <div class="dmm-bezel">
+                  <div class="dmm-lcd-screen" aria-live="polite">
+                    <div class="dmm-lcd-status-row">
+                      <span id="dmm-lcd-mode-badge" class="dmm-lcd-flag">DC V</span>
+                      <span id="dmm-hold-badge" class="dmm-lcd-hold" hidden>HOLD</span>
+                    </div>
+                    <div class="dmm-lcd-value-row">
+                      <span id="dmm-reading" class="dmm-reading">0.000</span>
+                      <span id="dmm-unit" class="dmm-unit">V</span>
+                    </div>
+                    <div id="dmm-subtitle" class="dmm-subtitle">
+                      Drag Red (+) &amp; Black (−) probes
+                    </div>
+                  </div>
+
+                  <div class="dmm-btn-row" role="group" aria-label="Multimeter function buttons">
+                    <button
+                      type="button"
+                      id="dmm-hold-btn"
+                      class="dmm-fn-btn is-yellow"
+                      aria-pressed="false"
+                      title="Hold current reading"
+                    >
+                      HOLD
+                    </button>
+                    <button
+                      type="button"
+                      id="dmm-swap-btn"
+                      class="dmm-fn-btn is-dark"
+                      title="Swap Red (+) and Black (−) probes"
+                      aria-label="Swap Red and Black probes"
+                    >
+                      ⇄
+                    </button>
+                    <button
+                      type="button"
+                      id="dmm-branch-btn"
+                      class="dmm-fn-btn is-dark"
+                      title="Cycle current branch"
+                      aria-label="Cycle current branch"
+                    >
+                      BR
+                    </button>
+                    <button
+                      type="button"
+                      id="dmm-disconnect-btn"
+                      class="dmm-fn-btn is-red"
+                      title="Detach all probes"
+                      aria-label="Detach all probes"
+                    >
+                      CLR
+                    </button>
+                  </div>
+
+                  <div class="dmm-dial-stage" aria-label="Rotary 3-position function switch">
+                    <button
+                      type="button"
+                      class="dmm-dial-pos is-ohm dmm-mode-btn"
+                      data-dmm-mode="resistance"
+                      aria-pressed="false"
+                      title="Switch dial to Resistance (Ω)"
+                    >
+                      Ω
+                    </button>
+                    <button
+                      type="button"
+                      class="dmm-dial-pos is-volt dmm-mode-btn"
+                      data-dmm-mode="voltage"
+                      aria-pressed="true"
+                      title="Switch dial to DC Voltage (V)"
+                    >
+                      V
+                    </button>
+                    <button
+                      type="button"
+                      class="dmm-dial-pos is-amp dmm-mode-btn"
+                      data-dmm-mode="current"
+                      aria-pressed="false"
+                      title="Switch dial to DC Current (A)"
+                    >
+                      A
+                    </button>
+
+                    <svg class="dmm-dial-ticks" viewBox="0 0 116 88" aria-hidden="true">
+                      <path d="M 24 60 A 38 38 0 0 1 35 34" class="dmm-tick-arc" data-tick-mode="resistance" />
+                      <path d="M 44 26 A 38 38 0 0 1 72 26" class="dmm-tick-arc" data-tick-mode="voltage" />
+                      <path d="M 81 34 A 38 38 0 0 1 92 60" class="dmm-tick-arc" data-tick-mode="current" />
+                    </svg>
+
+                    <div
+                      id="dmm-dial-knob"
+                      class="dmm-dial-knob"
+                      role="slider"
+                      tabindex="0"
+                      aria-label="Multimeter mode dial"
+                      aria-valuemin="0"
+                      aria-valuemax="2"
+                      aria-valuenow="1"
+                      aria-valuetext="Voltage"
+                      title="Drag or click dial to switch Ω, V, or A"
+                    >
+                      <svg viewBox="0 0 76 76" class="dmm-dial-knob-svg" aria-hidden="true">
+                        <circle cx="38" cy="38" r="34" fill="#27272a" stroke="#18181b" stroke-width="2.5" />
+                        <circle cx="38" cy="38" r="28" fill="#3f3f46" stroke="#52525b" stroke-width="1" />
+                        <rect x="33" y="8" width="10" height="60" rx="4" fill="#52525b" stroke="#18181b" stroke-width="1.2" />
+                        <circle cx="38" cy="14" r="2.6" fill="#fbbf24" />
+                      </svg>
+                    </div>
+                  </div>
+
+                  <div class="dmm-jacks" aria-hidden="true">
+                    <div class="dmm-jack">
+                      <span class="dmm-jack-hole"></span>
+                      <span class="dmm-jack-lbl">10A</span>
+                    </div>
+                    <div class="dmm-jack">
+                      <span class="dmm-jack-hole"></span>
+                      <span class="dmm-jack-lbl">mA</span>
+                    </div>
+                    <div class="dmm-jack is-plugged-black">
+                      <span class="dmm-jack-hole"></span>
+                      <span class="dmm-jack-lbl">COM</span>
+                    </div>
+                    <div class="dmm-jack is-plugged-red">
+                      <span class="dmm-jack-hole"></span>
+                      <span class="dmm-jack-lbl">VΩmA</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <svg class="dmm-dock-cables" viewBox="0 0 264 32" aria-hidden="true">
+                <path
+                  d="M 52 0 C 52 20, 198 20, 198 0"
+                  fill="none"
+                  stroke="#1f2937"
+                  stroke-width="3.2"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M 19 0 C 19 29, 232 29, 232 0"
+                  fill="none"
+                  stroke="#dc2626"
+                  stroke-width="3.2"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </div>
+
+            <div id="dmm-branch-controls" class="dmm-branch-controls" hidden>
+              <label for="dmm-branch-select" class="field-label">Current Branch</label>
+              <select id="dmm-branch-select" class="dmm-select"></select>
+            </div>
+            <p class="dmm-panel-tip" id="dmm-panel-tip">
+              Pick &amp; drag Red (+) and Black (−) probes directly onto any circuit node, wire, or component.
+            </p>
+          </section>
+
+          <div class="results-header">
+            <h2 class="section-heading">Nodal Analysis Output</h2>
+            <div id="solve-status" class="solve-status status-idle">
+              Ready · Press Run to solve
+            </div>
+          </div>
+
+          <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+          <div id="results-empty" class="empty-note">
+            Click <strong>Run</strong> to compute all node voltages and branch currents using Modified Nodal Analysis.
+          </div>
+
+          <div id="results-content" class="results-content" hidden>
+            <section class="result-block result-card">
+              <h3 class="sub-heading">Node Voltages</h3>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Node</th>
+                    <th scope="col" class="num-col">Voltage</th>
+                  </tr>
+                </thead>
+                <tbody id="nodes-tbody"></tbody>
+              </table>
+            </section>
+
+            <section class="result-block result-card" id="resistor-voltages-card">
+              <h3 class="sub-heading">Resistor Voltages</h3>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Resistor</th>
+                    <th scope="col">Across</th>
+                    <th scope="col" class="num-col">Voltage</th>
+                  </tr>
+                </thead>
+                <tbody id="resistor-voltages-tbody"></tbody>
+              </table>
+            </section>
+
+            <section class="result-block result-card">
+              <h3 class="sub-heading">Branch Currents</h3>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Branch</th>
+                    <th scope="col">Direction</th>
+                    <th scope="col" class="num-col">Current</th>
+                  </tr>
+                </thead>
+                <tbody id="branches-tbody"></tbody>
+              </table>
+            </section>
+
+            <section class="result-block result-card">
+              <div class="print-header">
+                <h3 class="sub-heading">Printed Output</h3>
+                <button type="button" id="copy-output-btn" class="text-action-btn">
+                  Copy
+                </button>
+              </div>
+              <pre id="printed-output" class="printed-output" tabindex="0"></pre>
+            </section>
+          </div>
+        </aside>
+      </main>
+
+      <footer class="app-footer">
+        <span class="footer-brand">Circuits Hub · Modified Nodal Analysis</span>
+        <span class="footer-metrics" id="footer-metrics">
+          Nodes: <strong id="footer-nodes">0</strong> | Branches: <strong id="footer-branches">3</strong>
+        </span>
+      </footer>
+    </div>
+
+    <div
+      id="dmm-hover-popover"
+      class="dmm-hover-popover"
+      role="tooltip"
+      hidden
+    >
+      <div class="dmm-pop-header">
+        <span id="dmm-pop-title" class="dmm-pop-title">Digital Multimeter</span>
+        <span id="dmm-pop-mode" class="dmm-pop-mode">DC Volts</span>
+      </div>
+      <div class="dmm-pop-lcd">
+        <div class="dmm-pop-value-row">
+          <span id="dmm-pop-reading" class="dmm-pop-reading">+5.000</span>
+          <span id="dmm-pop-unit" class="dmm-pop-unit">V</span>
+        </div>
+        <div id="dmm-pop-subtitle" class="dmm-pop-subtitle">
+          N2 (10,4) − GND (7,6)
+        </div>
+      </div>
+      <div id="dmm-pop-probes" class="dmm-pop-meta">Red (10, 4) · Black (7, 6)</div>
+      <div id="dmm-pop-hint" class="dmm-pop-hint">
+        Click to select DMM and open right panel
+      </div>
+    </div>
+
+    <div
+      id="comp-hover-popover"
+      class="comp-hover-popover"
+      role="tooltip"
+      hidden
+    >
+      <div class="comp-pop-header">
+        <span id="comp-pop-title" class="comp-pop-title">R1 · Resistor</span>
+        <span id="comp-pop-value" class="comp-pop-value">100 Ω</span>
+      </div>
+      <div id="comp-pop-body" class="comp-pop-body">
+        <div class="comp-pop-stat">
+          <span class="comp-pop-label">Voltage</span>
+          <span id="comp-pop-voltage" class="comp-pop-num">5.000 V</span>
+        </div>
+        <div class="comp-pop-stat">
+          <span class="comp-pop-label">Current</span>
+          <span id="comp-pop-current" class="comp-pop-num">50.00 mA</span>
+        </div>
+      </div>
+      <div id="comp-pop-meta" class="comp-pop-meta">Flow: N1 → N2</div>
+    </div>
+
+    <div id="dmm-drag-probe" class="dmm-drag-probe" hidden></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
