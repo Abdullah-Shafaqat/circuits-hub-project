@@ -264,6 +264,46 @@ test('getSegmentPoints and solveCircuit support wires at any angle', () => {
   assert.ok(Math.abs(solved.wireFlows[0].current - 0.04) < 1e-9);
 });
 
+test('SPST switch controls current flow ON/OFF and solves cleanly when open isolates Ground', () => {
+  // Replace W1 (10,8)->(12,8) with switch S1 (closed = true)
+  const baseWithSwitch = createStarterCircuit().map((c) =>
+    c.id === 'W1'
+      ? { id: 'S1', type: 'switch', from: { x: 10, y: 8 }, to: { x: 12, y: 8 }, closed: true }
+      : c
+  );
 
+  const solvedClosed = solveCircuit(baseWithSwitch);
+  assert.equal(solvedClosed.ok, true);
+  const r1On = solvedClosed.branches.find((b) => b.id === 'R1');
+  const r2On = solvedClosed.branches.find((b) => b.id === 'R2');
+  assert.ok(Math.abs(r1On.current - 0.05) < 1e-9);
+  assert.ok(Math.abs(r2On.current - 0.05) < 1e-9);
 
+  const swFlow = solvedClosed.wireFlows.find((wf) => wf.switchId === 'S1');
+  assert.ok(swFlow);
+  assert.ok(Math.abs(swFlow.current - 0.05) < 1e-9);
 
+  const swInspectOn = inspectComponentElectrical(baseWithSwitch, 'S1', solvedClosed);
+  assert.equal(swInspectOn.found, true);
+  assert.equal(swInspectOn.closed, true);
+  assert.equal(swInspectOn.valueText, 'ON (Closed)');
+  assert.equal(swInspectOn.formattedCurrent, '50.00 mA');
+
+  // Open switch S1: current stops (0 A) and circuit still solves without Ground error
+  const openCircuit = baseWithSwitch.map((c) =>
+    c.id === 'S1' ? { ...c, closed: false } : c
+  );
+  const solvedOpen = solveCircuit(openCircuit);
+  assert.equal(solvedOpen.ok, true);
+
+  const r1Off = solvedOpen.branches.find((b) => b.id === 'R1');
+  const r2Off = solvedOpen.branches.find((b) => b.id === 'R2');
+  assert.ok(Math.abs(r1Off.current) < 1e-9);
+  assert.ok(Math.abs(r2Off.current) < 1e-9);
+
+  const swInspectOff = inspectComponentElectrical(openCircuit, 'S1', solvedOpen);
+  assert.equal(swInspectOff.found, true);
+  assert.equal(swInspectOff.closed, false);
+  assert.equal(swInspectOff.valueText, 'OFF (Open)');
+  assert.equal(swInspectOff.formattedCurrent, '0.0000 A');
+});

@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStarterCircuit } from './solver.js';
-import { measureMultimeter, pickDefaultDmmTargets } from './dmm.js';
+import {
+  formatDmmSettlingMeasurement,
+  measureMultimeter,
+  pickDefaultDmmTargets,
+} from './dmm.js';
 
 test('DMM DC Volts measures node and differential branch voltages', () => {
   const circuit = createStarterCircuit();
@@ -187,3 +191,95 @@ test('DMM reports disconnected state when probes or branch are cleared', () => {
   assert.match(rDisc.subtitle, /Disconnected/i);
 });
 
+test('DMM requires running circuit when requireRunning is true and settles to accurate reading over 1s', () => {
+  const circuit = createStarterCircuit();
+
+  // Circuit stopped -> returns standby '---' for voltage, current, and resistance
+  const stoppedV = measureMultimeter(
+    circuit,
+    { mode: 'voltage', posPoint: { x: 20, y: 8 }, negPoint: { x: 14, y: 12 } },
+    { requireRunning: true, isRunning: false }
+  );
+  assert.equal(stoppedV.ok, false);
+  assert.equal(stoppedV.standby, true);
+  assert.equal(stoppedV.display, '---');
+
+  const stoppedR = measureMultimeter(
+    circuit,
+    { mode: 'resistance', posPoint: { x: 20, y: 8 }, negPoint: { x: 14, y: 12 } },
+    { requireRunning: true, isRunning: false }
+  );
+  assert.equal(stoppedR.ok, false);
+  assert.equal(stoppedR.standby, true);
+  assert.equal(stoppedR.display, '---');
+
+  // Circuit running -> settles smoothly then matches exact reading at progress = 1
+  const exactV = measureMultimeter(
+    circuit,
+    { mode: 'voltage', posPoint: { x: 20, y: 8 }, negPoint: { x: 14, y: 12 } },
+    { requireRunning: true, isRunning: true }
+  );
+  assert.equal(exactV.ok, true);
+  assert.equal(exactV.display, '+5.000');
+
+  const early = formatDmmSettlingMeasurement(exactV, 0.2, 2);
+  assert.equal(early.ok, true);
+  assert.equal(early.settling, true);
+  assert.notEqual(early.display, exactV.display);
+  assert.match(early.subtitle, /Settling/i);
+
+  const settled = formatDmmSettlingMeasurement(exactV, 1, 14);
+  assert.equal(settled.display, '+5.000');
+  assert.equal(settled.settling, undefined);
+
+  const exactA = measureMultimeter(circuit, { mode: 'current', branchId: 'R1' });
+  const settledA = formatDmmSettlingMeasurement(exactA, 1, 14);
+  assert.equal(settledA.display, '50.00');
+  assert.equal(settledA.unit, 'mA');
+});
+
+test('DMM measures resistance and current accurately across closed and open switches', () => {
+  const withClosedSwitch = createStarterCircuit().map((c) =>
+    c.id === 'W1'
+      ? { id: 'S1', type: 'switch', from: { x: 10, y: 8 }, to: { x: 12, y: 8 }, closed: true }
+      : c
+  );
+  const withOpenSwitch = withClosedSwitch.map((c) =>
+    c.id === 'S1' ? { ...c, closed: false } : c
+  );
+
+  const ohmClosed = measureMultimeter(withClosedSwitch, {
+    mode: 'resistance',
+    posPoint: { x: 10, y: 8 },
+    negPoint: { x: 12, y: 8 },
+  });
+  assert.equal(ohmClosed.ok, true);
+  assert.equal(ohmClosed.display, '0.00');
+  assert.equal(ohmClosed.unit, 'Ω');
+
+  const ohmOpen = measureMultimeter(withOpenSwitch, {
+    mode: 'resistance',
+    posPoint: { x: 10, y: 8 },
+    negPoint: { x: 12, y: 8 },
+  });
+  assert.equal(ohmOpen.ok, true);
+  assert.equal(ohmOpen.display, 'OL');
+
+  const ampClosed = measureMultimeter(withClosedSwitch, {
+    mode: 'current',
+    posPoint: { x: 10, y: 8 },
+    negPoint: { x: 12, y: 8 },
+  });
+  assert.equal(ampClosed.ok, true);
+  assert.equal(ampClosed.display, '50.00');
+  assert.equal(ampClosed.unit, 'mA');
+
+  const ampOpen = measureMultimeter(withOpenSwitch, {
+    mode: 'current',
+    posPoint: { x: 10, y: 8 },
+    negPoint: { x: 12, y: 8 },
+  });
+  assert.equal(ampOpen.ok, true);
+  assert.equal(ampOpen.display, '0.0000');
+  assert.equal(ampOpen.unit, 'A');
+});

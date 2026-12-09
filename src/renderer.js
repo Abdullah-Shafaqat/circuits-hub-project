@@ -1,6 +1,5 @@
 import {
   formatCurrent,
-  formatVoltage,
   getSegmentPoints,
   pointKey,
   pointsEqual,
@@ -129,7 +128,7 @@ function renderWire(comp, isSelected) {
   return g;
 }
 
-function renderResistor(comp, isSelected) {
+function renderResistor(comp, isSelected, showLabels = true) {
   const a = toPx(comp.from);
   const b = toPx(comp.to);
   const dx = b.x - a.x;
@@ -214,57 +213,61 @@ function renderResistor(comp, isSelected) {
   );
 
   g.appendChild(el('path', { d, class: 'comp-stroke' }));
+  g.appendChild(el('circle', { cx: a.x, cy: a.y, r: 3.1, class: 'comp-terminal-dot' }));
+  g.appendChild(el('circle', { cx: b.x, cy: b.y, r: 3.1, class: 'comp-terminal-dot' }));
 
-  const labelDist = isHorizontal ? 24 : 24;
-  const lx = cx + nx * labelDist;
-  const ly = cy + ny * labelDist;
-  const anchor = isHorizontal ? 'middle' : 'start';
-  const valText = `${comp.value} Ω`;
-  const boxW = Math.max(50, Math.max(comp.id.length, valText.length) * 7.5 + 14);
-  const boxH = 28;
-  const boxX = isHorizontal ? lx - boxW / 2 : lx - 6;
-  const boxY = isHorizontal ? ly - 17 : ly - 15;
+  if (showLabels) {
+    const labelDist = isHorizontal ? 24 : 24;
+    const lx = cx + nx * labelDist;
+    const ly = cy + ny * labelDist;
+    const anchor = isHorizontal ? 'middle' : 'start';
+    const valText = `${comp.value} Ω`;
+    const boxW = Math.max(50, Math.max(comp.id.length, valText.length) * 7.5 + 14);
+    const boxH = 28;
+    const boxX = isHorizontal ? lx - boxW / 2 : lx - 6;
+    const boxY = isHorizontal ? ly - 17 : ly - 15;
 
-  g.appendChild(
-    el('rect', {
-      x: boxX,
-      y: boxY,
-      width: boxW,
-      height: boxH,
-      rx: 5,
-      class: 'comp-label-bg',
-    })
-  );
+    g.appendChild(
+      el('rect', {
+        x: boxX,
+        y: boxY,
+        width: boxW,
+        height: boxH,
+        rx: 5,
+        class: 'comp-label-bg',
+      })
+    );
 
-  g.appendChild(
-    el(
-      'text',
-      {
-        x: lx,
-        y: isHorizontal ? ly - 6 : ly - 3,
-        'text-anchor': anchor,
-        class: 'comp-label',
-      },
-      comp.id
-    )
-  );
-  g.appendChild(
-    el(
-      'text',
-      {
-        x: lx,
-        y: isHorizontal ? ly + 7 : ly + 11,
-        'text-anchor': anchor,
-        class: 'comp-value',
-      },
-      valText
-    )
-  );
+    g.appendChild(
+      el(
+        'text',
+        {
+          x: lx,
+          y: isHorizontal ? ly - 6 : ly - 3,
+          'text-anchor': anchor,
+          class: 'comp-label',
+        },
+        comp.id
+      )
+    );
+    g.appendChild(
+      el(
+        'text',
+        {
+          x: lx,
+          y: isHorizontal ? ly + 7 : ly + 11,
+          'text-anchor': anchor,
+          class: 'comp-value',
+        },
+        valText
+      )
+    );
+  }
 
   return g;
 }
 
-function renderVoltageSource(comp, isSelected) {
+function renderVoltageSource(comp, isSelected, showLabels = true) {
   // comp.from is '-' terminal, comp.to is '+' terminal
   const a = toPx(comp.from);
   const b = toPx(comp.to);
@@ -340,6 +343,8 @@ function renderVoltageSource(comp, isSelected) {
       class: 'comp-stroke',
     })
   );
+  g.appendChild(el('circle', { cx: a.x, cy: a.y, r: 3.1, class: 'comp-terminal-dot' }));
+  g.appendChild(el('circle', { cx: b.x, cy: b.y, r: 3.1, class: 'comp-terminal-dot' }));
 
   // Source body circle
   g.appendChild(
@@ -380,60 +385,250 @@ function renderVoltageSource(comp, isSelected) {
     )
   );
 
-  // Component label on left for vertical, above for horizontal
-  const isHorizontal = Math.abs(ux) >= Math.abs(uy);
-  let lx = cx;
-  let ly = cy;
-  let anchor = 'middle';
-  if (isHorizontal) {
-    ly = cy - radius - 16;
-  } else {
-    lx = cx - radius - 10;
-    ly = cy;
-    anchor = 'end';
+  if (showLabels) {
+    // Component label on left for vertical, above for horizontal
+    const isHorizontal = Math.abs(ux) >= Math.abs(uy);
+    let lx = cx;
+    let ly = cy;
+    let anchor = 'middle';
+    if (isHorizontal) {
+      ly = cy - radius - 16;
+    } else {
+      lx = cx - radius - 10;
+      ly = cy;
+      anchor = 'end';
+    }
+
+    const valText = `${comp.value} V`;
+    const boxW = Math.max(50, Math.max(comp.id.length, valText.length) * 7.5 + 14);
+    const boxH = 28;
+    const boxX = isHorizontal ? lx - boxW / 2 : lx - boxW + 6;
+    const boxY = isHorizontal ? ly - 13 : ly - 15;
+
+    g.appendChild(
+      el('rect', {
+        x: boxX,
+        y: boxY,
+        width: boxW,
+        height: boxH,
+        rx: 5,
+        class: 'comp-label-bg',
+      })
+    );
+
+    g.appendChild(
+      el(
+        'text',
+        {
+          x: lx,
+          y: isHorizontal ? ly - 2 : ly - 3,
+          'text-anchor': anchor,
+          class: 'comp-label',
+        },
+        comp.id
+      )
+    );
+    g.appendChild(
+      el(
+        'text',
+        {
+          x: lx,
+          y: isHorizontal ? ly + 11 : ly + 11,
+          'text-anchor': anchor,
+          class: 'comp-value',
+        },
+        valText
+      )
+    );
   }
 
-  const valText = `${comp.value} V`;
-  const boxW = Math.max(50, Math.max(comp.id.length, valText.length) * 7.5 + 14);
-  const boxH = 28;
-  const boxX = isHorizontal ? lx - boxW / 2 : lx - boxW + 6;
-  const boxY = isHorizontal ? ly - 13 : ly - 15;
+  return g;
+}
+
+function renderSwitch(comp, isSelected, showLabels = true) {
+  const isClosed = comp.closed !== false;
+  const a = toPx(comp.from);
+  const b = toPx(comp.to);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  // Normal vector: upward for horizontal-ish, rightward for vertical-ish
+  let nx = -uy;
+  let ny = ux;
+  if (Math.abs(ux) >= Math.abs(uy)) {
+    if (ny > 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+  } else if (nx < 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+
+  const cx = (a.x + b.x) / 2;
+  const cy = (a.y + b.y) / 2;
+  const halfSpan = Math.min(18, len * 0.28);
+  const pHinge = { x: cx - ux * halfSpan, y: cy - uy * halfSpan };
+  const pLatch = { x: cx + ux * halfSpan, y: cy + uy * halfSpan };
+
+  const bladeLen = halfSpan * 2;
+  const pTip = isClosed
+    ? pLatch
+    : {
+        x: pHinge.x + ux * (bladeLen * 0.84) + nx * (bladeLen * 0.54),
+        y: pHinge.y + uy * (bladeLen * 0.84) + ny * (bladeLen * 0.54),
+      };
+
+  const g = el('g', {
+    class: `comp-group${isSelected ? ' is-selected' : ''}${isClosed ? ' is-switch-on' : ' is-switch-off'}`,
+    'data-comp-id': comp.id,
+    'data-comp-type': 'switch',
+  });
+
+  if (isSelected) {
+    g.appendChild(
+      el('line', {
+        x1: a.x,
+        y1: a.y,
+        x2: b.x,
+        y2: b.y,
+        class: 'comp-select-halo',
+      })
+    );
+  }
 
   g.appendChild(
-    el('rect', {
-      x: boxX,
-      y: boxY,
-      width: boxW,
-      height: boxH,
-      rx: 5,
-      class: 'comp-label-bg',
+    el('line', {
+      x1: a.x,
+      y1: a.y,
+      x2: b.x,
+      y2: b.y,
+      class: 'comp-hitbox',
     })
   );
 
+  const isHorizontal = Math.abs(ux) >= Math.abs(uy);
   g.appendChild(
-    el(
-      'text',
-      {
-        x: lx,
-        y: isHorizontal ? ly - 2 : ly - 3,
-        'text-anchor': anchor,
-        class: 'comp-label',
-      },
-      comp.id
-    )
+    el('rect', {
+      x: isHorizontal ? cx - 30 : cx - 22,
+      y: isHorizontal ? cy - 32 : cy - 26,
+      width: isHorizontal ? 60 : 66,
+      height: isHorizontal ? 62 : 52,
+      fill: 'rgba(0, 0, 0, 0)',
+      'pointer-events': 'all',
+    })
+  );
+
+  // Leads to contact pins
+  g.appendChild(
+    el('line', {
+      x1: a.x,
+      y1: a.y,
+      x2: pHinge.x,
+      y2: pHinge.y,
+      class: 'comp-stroke',
+    })
   );
   g.appendChild(
-    el(
-      'text',
-      {
-        x: lx,
-        y: isHorizontal ? ly + 11 : ly + 11,
-        'text-anchor': anchor,
-        class: 'comp-value',
-      },
-      valText
-    )
+    el('line', {
+      x1: pLatch.x,
+      y1: pLatch.y,
+      x2: b.x,
+      y2: b.y,
+      class: 'comp-stroke',
+    })
   );
+
+  // Switch blade (flat closed or lifted open)
+  g.appendChild(
+    el('line', {
+      x1: pHinge.x,
+      y1: pHinge.y,
+      x2: pTip.x,
+      y2: pTip.y,
+      class: `comp-switch-blade ${isClosed ? 'is-closed' : 'is-open'}`,
+    })
+  );
+
+  // Blade handle knob at tip/midpoint
+  g.appendChild(
+    el('circle', {
+      cx: (pHinge.x + pTip.x) / 2,
+      cy: (pHinge.y + pTip.y) / 2,
+      r: 2.6,
+      class: `comp-switch-knob ${isClosed ? 'is-closed' : 'is-open'}`,
+    })
+  );
+
+  // Contact pins + end terminal dots
+  g.appendChild(
+    el('circle', {
+      cx: pHinge.x,
+      cy: pHinge.y,
+      r: 3.6,
+      class: 'comp-switch-contact',
+    })
+  );
+  g.appendChild(
+    el('circle', {
+      cx: pLatch.x,
+      cy: pLatch.y,
+      r: 3.6,
+      class: 'comp-switch-contact',
+    })
+  );
+  g.appendChild(el('circle', { cx: a.x, cy: a.y, r: 3.1, class: 'comp-terminal-dot' }));
+  g.appendChild(el('circle', { cx: b.x, cy: b.y, r: 3.1, class: 'comp-terminal-dot' }));
+
+  if (showLabels) {
+    // Place label on opposite side of blade swing (-nx, -ny) so lifted blade never overlaps
+    const labelDist = isHorizontal ? 24 : 24;
+    const lx = cx - nx * labelDist;
+    const ly = cy - ny * labelDist;
+    const anchor = isHorizontal ? 'middle' : 'end';
+    const stateText = isClosed ? 'ON' : 'OFF';
+    const boxW = Math.max(46, Math.max(comp.id.length, stateText.length) * 7.5 + 14);
+    const boxH = 28;
+    const boxX = isHorizontal ? lx - boxW / 2 : lx - boxW + 6;
+    const boxY = isHorizontal ? ly - 15 : ly - 15;
+
+    g.appendChild(
+      el('rect', {
+        x: boxX,
+        y: boxY,
+        width: boxW,
+        height: boxH,
+        rx: 5,
+        class: 'comp-label-bg',
+      })
+    );
+    g.appendChild(
+      el(
+        'text',
+        {
+          x: lx,
+          y: isHorizontal ? ly - 3 : ly - 3,
+          'text-anchor': anchor,
+          class: 'comp-label',
+        },
+        comp.id
+      )
+    );
+    g.appendChild(
+      el(
+        'text',
+        {
+          x: lx,
+          y: isHorizontal ? ly + 10 : ly + 11,
+          'text-anchor': anchor,
+          class: `comp-value comp-switch-state ${isClosed ? 'is-on' : 'is-off'}`,
+        },
+        stateText
+      )
+    );
+  }
 
   return g;
 }
@@ -503,6 +698,7 @@ function renderGround(comp, isSelected) {
       class: 'comp-ground-stroke',
     })
   );
+  g.appendChild(el('circle', { cx: p.x, cy: p.y, r: 3.1, class: 'comp-terminal-dot comp-terminal-ground' }));
 
   return g;
 }
@@ -610,8 +806,7 @@ function renderDmmDevice(comp, isSelected, measurement, vb) {
   return g;
 }
 
-function renderSolvedOverlays(solveResult, components, dmm, showCurrentFlow = true, vb = null) {
-  const viewBox = vb || { x: 0, y: 0, width: SVG_WIDTH, height: SVG_HEIGHT };
+function renderSolvedOverlays(solveResult, components, showCurrentFlow = true) {
   const overlay = el('g', { class: 'solved-overlay' });
 
   const maxCurrent = solveResult.branches.reduce(
@@ -765,81 +960,6 @@ function renderSolvedOverlays(solveResult, components, dmm, showCurrentFlow = tr
     );
   }
 
-  // 2. Node voltage badges
-  for (const node of solveResult.nodes) {
-    const pt = toPx(node.labelPoint);
-    const isGround = node.id === 'GND';
-    const text = isGround
-      ? 'GND · 0.000 V'
-      : `${node.id} · ${formatVoltage(node.voltage)}`;
-
-    const width = Math.max(76, text.length * 6.8 + 14);
-    const height = 20;
-    const hasRightComponent = components.some(
-      (c) =>
-        (c.type === 'resistor' || c.type === 'voltage_source') &&
-        ((pointsEqual(c.from, node.labelPoint) && c.to.x > c.from.x && c.to.y === c.from.y) ||
-          (pointsEqual(c.to, node.labelPoint) && c.from.x > c.to.x && c.from.y === c.to.y))
-    );
-
-    let bx = hasRightComponent && pt.x - width - 10 >= 8 ? pt.x - width - 10 : pt.x + 10;
-    let by = isGround ? pt.y + 32 : pt.y - 30;
-
-    if (bx + width > viewBox.x + viewBox.width - 10) bx = pt.x - width - 10;
-    if (bx < viewBox.x + 8) bx = pt.x + 10;
-    if (by < viewBox.y + 6) by = pt.y + 10;
-    if (by + height > viewBox.y + viewBox.height - 8) by = pt.y - height - 10;
-
-    if (dmm && dmm.mode !== 'current') {
-      const probeCenters = [];
-      if (dmm.posPoint) {
-        const pp = toPx(dmm.posPoint);
-        probeCenters.push({ x: pp.x + 16, y: pp.y - 16 });
-      }
-      if (dmm.negPoint) {
-        const np = toPx(dmm.negPoint);
-        const sameSpot = dmm.posPoint && pointsEqual(dmm.posPoint, dmm.negPoint);
-        probeCenters.push({ x: np.x + (sameSpot ? -16 : -15), y: np.y + (sameSpot ? 16 : -16) });
-      }
-      const overlapsProbe = probeCenters.some(
-        (pc) =>
-          pc.x + 11 >= bx &&
-          pc.x - 11 <= bx + width &&
-          pc.y + 11 >= by &&
-          pc.y - 11 <= by + height
-      );
-      if (overlapsProbe && !isGround) {
-        by = pt.y - height - 28;
-        if (by < viewBox.y + 6) {
-          by = pt.y + 12;
-        }
-      }
-    }
-
-    overlay.appendChild(
-      el('rect', {
-        x: bx,
-        y: by,
-        width,
-        height,
-        rx: 4,
-        class: `node-tag-bg${isGround ? ' is-ground' : ''}`,
-      })
-    );
-    overlay.appendChild(
-      el(
-        'text',
-        {
-          x: bx + width / 2,
-          y: by + 13.5,
-          'text-anchor': 'middle',
-          class: `node-tag-text${isGround ? ' is-ground' : ''}`,
-        },
-        text
-      )
-    );
-  }
-
   return overlay;
 }
 
@@ -901,7 +1021,6 @@ function renderDmmOverlay(dmm, components, probeDragPreview = null, vb = null) {
         badgeY + (offsetY >= 0 ? 12 : -12)
       )
     );
-    const stroke = kind === 'pos' ? '#dc2626' : '#1e293b';
 
     // Flexible probe lead wire connecting from probe handle tail to DMM on right edge of viewport
     let targetX = viewBox.x + viewBox.width - 2;
@@ -968,9 +1087,7 @@ function renderDmmOverlay(dmm, components, probeDragPreview = null, vb = null) {
         y1: badgeY,
         x2: tailX,
         y2: tailY,
-        stroke,
-        'stroke-width': 5.5,
-        'stroke-linecap': 'round',
+        class: `dmm-probe-shaft ${kind === 'pos' ? 'is-pos' : 'is-neg'}`,
       })
     );
 
@@ -981,9 +1098,7 @@ function renderDmmOverlay(dmm, components, probeDragPreview = null, vb = null) {
         y1: tipY,
         x2: badgeX,
         y2: badgeY,
-        stroke,
-        'stroke-width': 2.6,
-        'stroke-linecap': 'round',
+        class: `dmm-probe-needle ${kind === 'pos' ? 'is-pos' : 'is-neg'}`,
       })
     );
     pinGroup.appendChild(
@@ -991,9 +1106,7 @@ function renderDmmOverlay(dmm, components, probeDragPreview = null, vb = null) {
         cx: tipX,
         cy: tipY,
         r: 4.5,
-        fill: stroke,
-        stroke: '#ffffff',
-        'stroke-width': 1.5,
+        class: `dmm-probe-tip ${kind === 'pos' ? 'is-pos' : 'is-neg'}`,
       })
     );
     pinGroup.appendChild(
@@ -1060,6 +1173,7 @@ export function renderSchematic(svg, state) {
     activeTool,
     solveResult,
     showCurrentFlow,
+    showLabels = true,
     dmm,
     dmmVisible,
     dmmMeasurement,
@@ -1091,9 +1205,7 @@ export function renderSchematic(svg, state) {
       y1: 0,
       x2: halfCell,
       y2: CELL,
-      stroke: '#f1f5f9',
-      'stroke-opacity': 0.72,
-      'stroke-width': 1,
+      class: 'grid-guide-line',
     })
   );
   pattern.appendChild(
@@ -1102,9 +1214,7 @@ export function renderSchematic(svg, state) {
       y1: halfCell,
       x2: CELL,
       y2: halfCell,
-      stroke: '#f1f5f9',
-      'stroke-opacity': 0.72,
-      'stroke-width': 1,
+      class: 'grid-guide-line',
     })
   );
   pattern.appendChild(
@@ -1173,7 +1283,7 @@ export function renderSchematic(svg, state) {
   const compLayer = el('g', { class: 'components-layer' });
   const wires = components.filter((c) => c.type === 'wire');
   const active = components.filter(
-    (c) => c.type === 'resistor' || c.type === 'voltage_source'
+    (c) => c.type === 'resistor' || c.type === 'voltage_source' || c.type === 'switch'
   );
   const grounds = components.filter((c) => c.type === 'ground');
   const dmmDevices = components.filter((c) => c.type === 'dmm');
@@ -1181,9 +1291,11 @@ export function renderSchematic(svg, state) {
   for (const w of wires) compLayer.appendChild(renderWire(w, w.id === selectedId));
   for (const c of active) {
     if (c.type === 'resistor') {
-      compLayer.appendChild(renderResistor(c, c.id === selectedId));
+      compLayer.appendChild(renderResistor(c, c.id === selectedId, showLabels !== false));
+    } else if (c.type === 'switch') {
+      compLayer.appendChild(renderSwitch(c, c.id === selectedId, showLabels !== false));
     } else {
-      compLayer.appendChild(renderVoltageSource(c, c.id === selectedId));
+      compLayer.appendChild(renderVoltageSource(c, c.id === selectedId, showLabels !== false));
     }
   }
   for (const gComp of grounds) {
@@ -1225,15 +1337,13 @@ export function renderSchematic(svg, state) {
     );
   }
 
-  // 4. Solved voltage & current overlays
+  // 4. Solved current overlays (node voltages appear on hover popup)
   if (solveResult && solveResult.ok) {
     svg.appendChild(
       renderSolvedOverlays(
         solveResult,
         components,
-        dmmVisible || dmmDevices.length > 0 ? dmm : null,
-        showCurrentFlow !== false,
-        vb
+        showCurrentFlow !== false
       )
     );
   }

@@ -6,6 +6,8 @@ import {
   solveLinearSystem,
 } from './solver.js';
 
+export const DMM_SETTLE_DURATION_MS = 1000;
+
 export function formatSignedVoltage(v) {
   const clean = Math.abs(v) < 1e-9 ? 0 : v;
   const sign = clean > 0 ? '+' : clean < 0 ? '−' : '';
@@ -126,6 +128,8 @@ export function measureEquivalentResistance(components, posPoint, negPoint) {
         const first = pointKey(pts[0]);
         for (let i = 1; i < pts.length; i++) union(first, pointKey(pts[i]));
       }
+    } else if (c.type === 'switch' && c.closed !== false) {
+      union(pointKey(c.from), pointKey(c.to));
     }
   }
 
@@ -241,8 +245,31 @@ export function measureEquivalentResistance(components, posPoint, negPoint) {
 /**
  * Evaluates the Digital Multimeter measurement for the given circuit and DMM state.
  */
-export function measureMultimeter(components, dmmState) {
+export function measureMultimeter(components, dmmState, options = {}) {
   const { mode, posPoint, negPoint, branchId } = dmmState;
+  const { requireRunning = false, isRunning = true } = options;
+
+  if (requireRunning && !isRunning) {
+    const hasAnyTarget = Boolean(posPoint || negPoint || branchId);
+    const restingUnits = { voltage: 'V', resistance: 'Ω', current: 'A' };
+    if (!hasAnyTarget) {
+      return {
+        ok: false,
+        idle: true,
+        standby: true,
+        display: '---',
+        unit: restingUnits[mode] || '',
+        subtitle: 'Drag probes to circuit & press Run',
+      };
+    }
+    return {
+      ok: false,
+      standby: true,
+      display: '---',
+      unit: restingUnits[mode] || '',
+      subtitle: 'Circuit stopped · Press Run to measure',
+    };
+  }
 
   if (mode === 'resistance') {
     return measureEquivalentResistance(components, posPoint, negPoint);
@@ -432,13 +459,14 @@ export function measureMultimeter(components, dmmState) {
         const sign = vx * px + vy * py >= 0 ? 1 : -1;
         const signed = Math.abs(matchingFlow.current) < 1e-9 ? 0 : sign * matchingFlow.current;
         const formatted = formatSignedCurrent(signed);
+        const targetLabel = matchingFlow.switchId || `Wire ${posNode.id}`;
         return {
           ok: true,
           amps: matchingFlow.current,
           signedAmps: signed,
           display: formatted.value,
           unit: formatted.unit,
-          subtitle: `Wire ${posNode.id} (${posPoint.x},${posPoint.y}) → (${negPoint.x},${negPoint.y})`,
+          subtitle: `${targetLabel} (${posPoint.x},${posPoint.y}) → (${negPoint.x},${negPoint.y})`,
         };
       }
       return {
@@ -448,6 +476,25 @@ export function measureMultimeter(components, dmmState) {
         display: '0.0000',
         unit: 'A',
         subtitle: `Same node ${posNode.id} · 0 A drop`,
+      };
+    }
+
+    // 2b. Open switch between probes carries 0 A
+    const openSwitchMatch = components.find(
+      (c) =>
+        c.type === 'switch' &&
+        c.closed === false &&
+        ((pointsEqual(c.from, posPoint) && pointsEqual(c.to, negPoint)) ||
+          (pointsEqual(c.from, negPoint) && pointsEqual(c.to, posPoint)))
+    );
+    if (openSwitchMatch) {
+      return {
+        ok: true,
+        amps: 0,
+        signedAmps: 0,
+        display: '0.0000',
+        unit: 'A',
+        subtitle: `${openSwitchMatch.id} · Open (OFF)`,
       };
     }
 
@@ -518,3 +565,82 @@ export function pickDefaultDmmTargets(components) {
     branchId: firstBranch ? firstBranch.id : null,
   };
 }
+
+/**
+ * Produces realistic decaying probe/meter settling fluctuation for 0 <= progress < 1,
+ * locking to the exact measurement once progress >= 1.
+ */
+export function formatDmmSettlingMeasurement(measurement, progress, tick = 0) {
+  if (!measurement || !measurement.ok) return measurement;
+  const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
+  if (p >= 1) {
+    return measurement;
+  }
+
+  const envelope = Math.pow(1 - p, 1.35);
+  const wave = Math.sin(tick * 2.15 + p * 14.0) * 0.65 + Math.cos(tick * 3.7) * 0.35;
+
+  if (typeof measurement.volts === 'number') {
+    const amp = Math.max(0.018, Math.abs(measurement.volts) * 0.045);
+    const sample = measurement.volts + amp * envelope * wave;
+    return {
+      ...measurement,
+      settling: true,
+      display: formatSignedVoltage(sample),
+      unit: 'V',
+      subtitle: `${measurement.subtitle} · Settling…`,
+    };
+  }
+
+  if (typeof measurement.signedAmps === 'number' || typeof measurement.amps === 'number') {
+    const base =
+      typeof measurement.signedAmps === 'number'
+        ? measurement.signedAmps
+        : measurement.amps;
+    const amp = Math.max(0.0004, Math.abs(base) * 0.055);
+    const sample = base + amp * envelope * wave;
+    const formatted = formatSignedCurrent(sample);
+    return {
+      ...measurement,
+      settling: true,
+      display: formatted.value,
+      unit: formatted.unit,
+      subtitle: `${measurement.subtitle} · Settling…`,
+    };
+  }
+
+  if (typeof measurement.ohms === 'number') {
+    if (!Number.isFinite(measurement.ohms)) {
+      if (p < 0.4) {
+        const transient = formatResistance(850000 + Math.abs(wave) * 420000);
+        return {
+          ...measurement,
+          settling: true,
+          display: transient.value,
+          unit: transient.unit,
+          subtitle: `${measurement.subtitle} · Settling…`,
+        };
+      }
+      return {
+        ...measurement,
+        settling: true,
+        subtitle: `${measurement.subtitle} · Settling…`,
+      };
+    }
+
+    const baseOhms = measurement.ohms;
+    const amp = baseOhms === 0 ? 0.04 : Math.max(0.05, baseOhms * 0.05);
+    const sample = Math.max(0, baseOhms + amp * envelope * wave);
+    const formatted = formatResistance(sample);
+    return {
+      ...measurement,
+      settling: true,
+      display: formatted.value,
+      unit: formatted.unit,
+      subtitle: `${measurement.subtitle} · Settling…`,
+    };
+  }
+
+  return measurement;
+}
+

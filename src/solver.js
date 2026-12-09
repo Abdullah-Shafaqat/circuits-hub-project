@@ -264,9 +264,11 @@ export function solveCircuit(components) {
     }
   }
 
+  const switches = components.filter((c) => c.type === 'switch');
+
   const uf = new UnionFind(pointMap.keys());
 
-  // Union all points along each wire
+  // Union all points along each wire and across closed switches
   for (const c of components) {
     if (c.type === 'wire') {
       const segPts = getSegmentPoints(c.from, c.to);
@@ -276,6 +278,8 @@ export function solveCircuit(components) {
           uf.union(firstKey, pointKey(segPts[i]));
         }
       }
+    } else if (c.type === 'switch' && c.closed !== false) {
+      uf.union(pointKey(c.from), pointKey(c.to));
     }
   }
 
@@ -352,11 +356,93 @@ export function solveCircuit(components) {
     }
   }
 
-  // Detect any floating active branch or isolated non-ground node
-  for (const c of activeBranches) {
+  // Detect any floating active branch or isolated non-ground node.
+  // If a branch is isolated strictly because an open switch broke its path to GND,
+  // anchor one node of each floating island via a tiny bleed conductance so the
+  // open-circuited island solves cleanly to 0 A instead of throwing a wiring error.
+  const openSwitches = switches.filter((c) => c.closed === false);
+  const floatingIslandAnchors = [];
+
+  const disconnectedBranches = activeBranches.filter((c) => {
     const na = nodeOfPoint(c.from).index;
     const nb = nodeOfPoint(c.to).index;
-    if (!visited.has(na) || !visited.has(nb)) {
+    return !visited.has(na) || !visited.has(nb);
+  });
+
+  if (disconnectedBranches.length > 0) {
+    if (openSwitches.length > 0) {
+      const ufAll = new UnionFind(pointMap.keys());
+      for (const c of components) {
+        if (c.type === 'wire') {
+          const segPts = getSegmentPoints(c.from, c.to);
+          if (segPts.length >= 2) {
+            const firstKey = pointKey(segPts[0]);
+            for (let i = 1; i < segPts.length; i++) {
+              ufAll.union(firstKey, pointKey(segPts[i]));
+            }
+          }
+        } else if (c.type === 'switch') {
+          ufAll.union(pointKey(c.from), pointKey(c.to));
+        }
+      }
+      for (let i = 1; i < grounds.length; i++) {
+        ufAll.union(groundAnchorKey, pointKey(grounds[i].at));
+      }
+      const groundAllRoot = ufAll.find(groundAnchorKey);
+      const allAdj = new Map();
+      const ensureAllAdj = (r) => {
+        if (!allAdj.has(r)) allAdj.set(r, new Set());
+      };
+      ensureAllAdj(groundAllRoot);
+      for (const c of activeBranches) {
+        const ra = ufAll.find(pointKey(c.from));
+        const rb = ufAll.find(pointKey(c.to));
+        ensureAllAdj(ra);
+        ensureAllAdj(rb);
+        allAdj.get(ra).add(rb);
+        allAdj.get(rb).add(ra);
+      }
+      const visitedAll = new Set([groundAllRoot]);
+      const qAll = [groundAllRoot];
+      while (qAll.length > 0) {
+        const curr = qAll.shift();
+        for (const next of allAdj.get(curr) || []) {
+          if (!visitedAll.has(next)) {
+            visitedAll.add(next);
+            qAll.push(next);
+          }
+        }
+      }
+      for (const c of activeBranches) {
+        const ra = ufAll.find(pointKey(c.from));
+        const rb = ufAll.find(pointKey(c.to));
+        if (!visitedAll.has(ra) || !visitedAll.has(rb)) {
+          return {
+            ok: false,
+            error: `Component ${c.id} is disconnected from Ground. Connect all branches into a complete loop with GND.`,
+          };
+        }
+      }
+
+      // Compute connected components among unvisited node indices
+      const islandSeen = new Set(visited);
+      for (let idx = 1; idx <= nonGroundRoots.length; idx++) {
+        if (islandSeen.has(idx)) continue;
+        floatingIslandAnchors.push(idx);
+        islandSeen.add(idx);
+        const iq = [idx];
+        while (iq.length > 0) {
+          const curr = iq.shift();
+          for (const next of adj.get(curr) || []) {
+            if (!islandSeen.has(next)) {
+              islandSeen.add(next);
+              iq.push(next);
+            }
+          }
+        }
+      }
+    } else {
+      const c = disconnectedBranches[0];
       return {
         ok: false,
         error: `Component ${c.id} is disconnected from Ground. Connect all branches into a complete loop with GND.`,
@@ -387,6 +473,13 @@ export function solveCircuit(components) {
 
   const A = Array.from({ length: dim }, () => new Array(dim).fill(0));
   const z = new Array(dim).fill(0);
+
+  // Anchor any islands isolated strictly by open switches via 1e-9 S bleed to GND (carries 0 A by KCL)
+  for (const anchorIdx of floatingIslandAnchors) {
+    if (anchorIdx > 0) {
+      A[anchorIdx - 1][anchorIdx - 1] += 1e-9;
+    }
+  }
 
   // Stamp resistors
   for (const r of resistors) {
@@ -597,6 +690,20 @@ export function computeWireFlows(components, nodes, branches, nodeMap) {
     const adj = new Map();
 
     for (const c of components) {
+      if (c.type === 'switch' && c.closed !== false) {
+        const firstNode = nodeMap[pointKey(c.from)];
+        if (!firstNode || firstNode.id !== node.id) continue;
+        const ka = pointKey(c.from);
+        const kb = pointKey(c.to);
+        if (ka === kb) continue;
+        const eKey = `sw:${c.id}`;
+        edgeMap.set(eKey, { a: c.from, b: c.to, ka, kb, switchId: c.id });
+        if (!adj.has(ka)) adj.set(ka, []);
+        if (!adj.has(kb)) adj.set(kb, []);
+        adj.get(ka).push({ to: kb, eKey });
+        adj.get(kb).push({ to: ka, eKey });
+        continue;
+      }
       if (c.type !== 'wire') continue;
       const pts = getSegmentPoints(c.from, c.to);
       if (pts.length < 2) continue;
@@ -621,7 +728,7 @@ export function computeWireFlows(components, nodes, branches, nodeMap) {
 
     if (edgeMap.size === 0) continue;
 
-    // Solve per connected wire component inside this electrical node
+    // Solve per connected wire/switch component inside this electrical node
     const visited = new Set();
     const unitFlows = [];
 
@@ -671,7 +778,8 @@ export function computeWireFlows(components, nodes, branches, nodeMap) {
       if (!phi) continue;
 
       for (const eKey of compEdgeKeys) {
-        const { a, b, ka, kb } = edgeMap.get(eKey);
+        const edge = edgeMap.get(eKey);
+        const { a, b, ka, kb, switchId } = edge;
         const pa = ka === anchor ? 0 : phi[idxMap.get(ka)];
         const pb = kb === anchor ? 0 : phi[idxMap.get(kb)];
         const currAB = pa - pb;
@@ -679,13 +787,23 @@ export function computeWireFlows(components, nodes, branches, nodeMap) {
 
         const from = currAB >= 0 ? a : b;
         const to = currAB >= 0 ? b : a;
-        unitFlows.push({
-          from,
-          to,
-          dx: to.x - from.x,
-          dy: to.y - from.y,
-          current: Math.abs(currAB),
-        });
+        if (switchId) {
+          wireFlows.push({
+            nodeId: node.id,
+            directionFromPoint: from,
+            directionToPoint: to,
+            current: Math.abs(currAB),
+            switchId,
+          });
+        } else {
+          unitFlows.push({
+            from,
+            to,
+            dx: to.x - from.x,
+            dy: to.y - from.y,
+            current: Math.abs(currAB),
+          });
+        }
       }
     }
 
@@ -853,6 +971,7 @@ export function inspectComponentElectrical(
     resistor: 'Resistor',
     voltage_source: 'DC Voltage Source',
     wire: 'Wire Conductor',
+    switch: 'Switch',
     ground: 'Ground Reference',
     dmm: 'Digital Multimeter',
   };
@@ -932,6 +1051,33 @@ export function inspectComponentElectrical(
       power,
       formattedPower: formatPower(power),
       direction,
+    };
+  }
+
+  if (comp.type === 'switch') {
+    const isClosed = comp.closed !== false;
+    const fromInfo = res.nodeMap[pointKey(comp.from)];
+    const toInfo = res.nodeMap[pointKey(comp.to)];
+    const va = fromInfo ? fromInfo.voltage : 0;
+    const vb = toInfo ? toInfo.voltage : 0;
+    const drop = Math.abs(va - vb) < 1e-9 ? 0 : Math.abs(va - vb);
+    const wf = (res.wireFlows || []).find((w) => w.switchId === comp.id);
+    const current = isClosed && wf ? wf.current : 0;
+    return {
+      found: true,
+      solved: true,
+      id: comp.id,
+      type: 'switch',
+      label: typeLabels.switch,
+      closed: isClosed,
+      valueText: isClosed ? 'ON (Closed)' : 'OFF (Open)',
+      voltage: drop,
+      formattedVoltage: formatVoltage(drop),
+      current,
+      formattedCurrent: formatCurrent(current),
+      direction: isClosed
+        ? `${fromInfo?.id || '—'} · Closed (ON)`
+        : `${fromInfo?.id || '—'} ↔ ${toInfo?.id || '—'} · Open (OFF)`,
     };
   }
 

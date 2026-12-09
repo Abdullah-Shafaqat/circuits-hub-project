@@ -6,6 +6,7 @@ import {
   clientToWorld,
   computeCircuitCenterWorld,
   computeViewBox,
+  resolvePlacementPoint,
   worldToClientOffset,
   worldToGrid,
   zoomAtPoint,
@@ -96,4 +97,64 @@ test('computeCircuitCenterWorld calculates bounding center across negative and p
   ];
   const center = computeCircuitCenterWorld(comps, 36, 32);
   assert.deepEqual(center, { x: 36 + 0 * 32, y: 36 + 15 * 32 });
+});
+
+test('resolvePlacementPoint snaps component side clicks to the nearest electrical terminal', () => {
+  const comps = [
+    { id: 'R1', type: 'resistor', from: { x: -6, y: 4 }, to: { x: 0, y: 4 }, value: 100 },
+    { id: 'V1', type: 'voltage_source', from: { x: -6, y: 8 }, to: { x: -6, y: 4 }, value: 10 },
+    { id: 'G1', type: 'ground', at: { x: -6, y: 8 } },
+  ];
+
+  // Click along left lead of R1 -> snaps to from (-6, 4)
+  assert.deepEqual(
+    resolvePlacementPoint({
+      worldX: 36 + -4.8 * 32,
+      worldY: 36 + 4.1 * 32,
+      components: comps,
+      padding: 36,
+      cell: 32,
+      zoom: 1,
+    }),
+    { x: -6, y: 4 }
+  );
+
+  // Click along right lead of R1 -> snaps to to (0, 4)
+  assert.deepEqual(
+    resolvePlacementPoint({
+      worldX: 36 + -1.2 * 32,
+      worldY: 36 + 3.9 * 32,
+      components: comps,
+      padding: 36,
+      cell: 32,
+      zoom: 1,
+    }),
+    { x: 0, y: 4 }
+  );
+
+  // Click 1 full grid cell above R1 -> resolves to open grid cell (-3, 3)
+  assert.deepEqual(
+    resolvePlacementPoint({
+      worldX: 36 + -3 * 32,
+      worldY: 36 + 3 * 32,
+      components: comps,
+      padding: 36,
+      cell: 32,
+      zoom: 1,
+    }),
+    { x: -3, y: 3 }
+  );
+
+  // Click on ground earth bars below (-6, 8) -> snaps to (-6, 8)
+  assert.deepEqual(
+    resolvePlacementPoint({
+      worldX: 36 + -6 * 32,
+      worldY: 36 + 8 * 32 + 16,
+      components: comps,
+      padding: 36,
+      cell: 32,
+      zoom: 1,
+    }),
+    { x: -6, y: 8 }
+  );
 });

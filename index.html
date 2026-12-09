@@ -56,6 +56,39 @@
         </nav>
 
         <div class="top-actions">
+          <div class="theme-control" role="group" aria-label="Color theme">
+            <button
+              type="button"
+              id="theme-light-btn"
+              class="theme-opt-btn is-active"
+              aria-pressed="true"
+              title="Light theme"
+            >
+              Light
+            </button>
+            <button
+              type="button"
+              id="theme-switch-btn"
+              class="theme-switch"
+              role="switch"
+              aria-checked="false"
+              aria-label="Toggle dark theme"
+              title="Switch between Light and Dark theme"
+            >
+              <span class="theme-switch-track" aria-hidden="true">
+                <span class="theme-switch-thumb"></span>
+              </span>
+            </button>
+            <button
+              type="button"
+              id="theme-dark-btn"
+              class="theme-opt-btn"
+              aria-pressed="false"
+              title="Dark theme"
+            >
+              Dark
+            </button>
+          </div>
           <button type="button" class="btn-stop" id="stop-btn" disabled>
             <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
               <rect x="2" y="2" width="8" height="8" rx="1.5" />
@@ -89,7 +122,6 @@
                   </svg>
                 </span>
                 <span class="tool-name">DC Source</span>
-                <span class="tool-key">1</span>
               </button>
               <button
                 type="button"
@@ -103,7 +135,6 @@
                   </svg>
                 </span>
                 <span class="tool-name">Resistor</span>
-                <span class="tool-key">2</span>
               </button>
               <button
                 type="button"
@@ -119,7 +150,23 @@
                   </svg>
                 </span>
                 <span class="tool-name">Wire</span>
-                <span class="tool-key">3</span>
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-tool="switch"
+                aria-pressed="false"
+              >
+                <span class="tool-glyph" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 14h4.5" />
+                    <circle cx="8" cy="14" r="1.6" />
+                    <path d="M9.4 13.1 16.5 7.5" />
+                    <circle cx="16.5" cy="14" r="1.6" />
+                    <path d="M18.1 14H22" />
+                  </svg>
+                </span>
+                <span class="tool-name">Switch</span>
               </button>
               <button
                 type="button"
@@ -133,7 +180,6 @@
                   </svg>
                 </span>
                 <span class="tool-name">Ground</span>
-                <span class="tool-key">4</span>
               </button>
               <button
                 type="button"
@@ -149,7 +195,6 @@
                   </svg>
                 </span>
                 <span class="tool-name">DMM</span>
-                <span class="tool-key">5</span>
               </button>
               <button
                 type="button"
@@ -163,7 +208,6 @@
                   </svg>
                 </span>
                 <span class="tool-name">Delete</span>
-                <span class="tool-key">6</span>
               </button>
             </div>
             <p class="tool-hint" id="tool-hint">
@@ -202,6 +246,14 @@
               </div>
 
               <div class="inspector-actions">
+                <button
+                  type="button"
+                  id="insp-switch-btn"
+                  class="btn-secondary"
+                  hidden
+                >
+                  Turn Switch OFF
+                </button>
                 <button
                   type="button"
                   id="insp-flip-btn"
@@ -367,8 +419,6 @@
                 <span class="flow-btn-dot" aria-hidden="true"></span>
                 <span>Current Flow</span>
               </button>
-              <span class="toolbar-divider" aria-hidden="true"></span>
-              <span id="cursor-coords" class="toolbar-coords">Pointer: —</span>
             </div>
 
             <div class="canvas-viewport">
@@ -380,6 +430,18 @@
                 aria-label="Interactive DC circuit schematic grid"
                 data-testid="circuit-grid"
               ></svg>
+              <div class="canvas-corner-bar" role="toolbar" aria-label="Grid display options">
+                <button
+                  type="button"
+                  id="labels-toggle-btn"
+                  class="corner-bar-btn"
+                  aria-pressed="true"
+                  title="Show or hide component labels on the schematic"
+                >
+                  <span class="corner-bar-dot" aria-hidden="true"></span>
+                  <span>Labels</span>
+                </button>
+              </div>
             </div>
 
             <div class="canvas-legend" aria-label="Grid interaction shortcuts">
@@ -616,6 +678,7 @@
               <svg class="dmm-dock-cables" viewBox="0 0 264 32" aria-hidden="true">
                 <path
                   d="M 52 0 C 52 20, 198 20, 198 0"
+                  class="dmm-dock-cable-neg"
                   fill="none"
                   stroke="#1f2937"
                   stroke-width="3.2"

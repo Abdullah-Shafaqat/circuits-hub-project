@@ -11,7 +11,11 @@ import {
   solveCircuit,
   translateComponent,
 } from './solver.js';
-import { measureMultimeter } from './dmm.js';
+import {
+  DMM_SETTLE_DURATION_MS,
+  formatDmmSettlingMeasurement,
+  measureMultimeter,
+} from './dmm.js';
 import {
   canRedo,
   canUndo,
@@ -33,6 +37,7 @@ import {
   clientToWorld,
   computeCircuitCenterWorld,
   computeViewBox,
+  resolvePlacementPoint,
   worldToClientOffset,
   worldToGrid,
   zoomAtPoint,
@@ -56,12 +61,14 @@ function createParallelPreset() {
 }
 
 const TOOL_HINTS = {
-  select: 'Click any component on the grid to select, drag, or edit its value.',
+  select: 'Click any component on the grid to select, drag, or click a Switch to toggle ON/OFF.',
   voltage_source:
     'Click start (−) node, then any end (+) node to place a DC voltage source.',
   resistor:
     'Click start node, then any end node to place a resistor.',
   wire: 'Click start node, then any end node to attach a wire at any angle.',
+  switch:
+    'Click start node, then any end node to place an ON/OFF switch. Click the switch on grid to toggle.',
   ground: 'Click any grid node to place a Ground (0 V) reference.',
   dmm: 'Digital Multimeter open on right. Rotate dial (Ω / V / A) and drag Red (+) & Black (−) probes onto the circuit.',
   delete: 'Click any component on the grid to remove it.',
@@ -85,6 +92,18 @@ const initialDmm = {
   negPoint: null,
   branchId: null,
 };
+
+const THEME_STORAGE_KEY = 'circuits_hub_theme_v1';
+
+function loadSavedTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Ignore storage restriction
+  }
+  return 'light';
+}
 
 const state = {
   components: starterComponents,
@@ -111,6 +130,8 @@ const state = {
   zoom: 1,
   cameraCenter: computeCircuitCenterWorld(starterComponents, PADDING, CELL),
   showCurrentFlow: true,
+  showLabels: true,
+  theme: loadSavedTheme(),
 };
 
 // DOM references
@@ -121,8 +142,12 @@ const toolButtons = Array.from(document.querySelectorAll('.tool-btn'));
 const dmmToolBtn = document.querySelector('.tool-btn[data-tool="dmm"]');
 const toolHint = document.getElementById('tool-hint');
 const gridSizeMeta = document.getElementById('grid-size-meta');
-const cursorCoords = document.getElementById('cursor-coords');
 const componentCount = document.getElementById('component-count');
+
+const themeLightBtn = document.getElementById('theme-light-btn');
+const themeDarkBtn = document.getElementById('theme-dark-btn');
+const themeSwitchBtn = document.getElementById('theme-switch-btn');
+const labelsToggleBtn = document.getElementById('labels-toggle-btn');
 
 const headerStatus = document.getElementById('header-status');
 const headerStatusText = document.getElementById('header-status-text');
@@ -147,6 +172,7 @@ const inspValueLabel = document.getElementById('insp-value-label');
 const inspValueInput = document.getElementById('insp-value');
 const inspUnit = document.getElementById('insp-unit');
 const inspFlipBtn = document.getElementById('insp-flip-btn');
+const inspSwitchBtn = document.getElementById('insp-switch-btn');
 const inspDeleteBtn = document.getElementById('insp-delete-btn');
 
 const saveNameInput = document.getElementById('save-name-input');
@@ -183,6 +209,7 @@ const dmmModeLabel = document.getElementById('dmm-mode-label');
 const dmmLcdModeBadge = document.getElementById('dmm-lcd-mode-badge');
 const dmmHoldBadge = document.getElementById('dmm-hold-badge');
 const dmmHoldBtn = document.getElementById('dmm-hold-btn');
+const dmmLcdScreen = document.querySelector('.dmm-lcd-screen');
 const dmmReading = document.getElementById('dmm-reading');
 const dmmUnit = document.getElementById('dmm-unit');
 const dmmSubtitle = document.getElementById('dmm-subtitle');
@@ -250,6 +277,9 @@ function markModified() {
 function invalidateResults() {
   state.solveResult = null;
   state.stopped = false;
+  state.dmmHold = false;
+  state.dmmHeldMeasurement = null;
+  cancelDmmSettle();
   markModified();
 }
 
@@ -284,6 +314,7 @@ function flushPendingValueCommit() {
 
 function applyHistorySnapshot(snapshot) {
   pendingValueSnapshot = null;
+  cancelDmmSettle();
   state.components = JSON.parse(JSON.stringify(snapshot.components || []));
   state.dmm = JSON.parse(
     JSON.stringify(
@@ -408,7 +439,58 @@ function getEffectiveDmmState() {
   return next;
 }
 
+let dmmSettleStartMs = null;
+let dmmSettleTick = 0;
+let dmmSettleTimer = null;
+
+function isCircuitRunning() {
+  return Boolean(state.solveResult && state.solveResult.ok && !state.stopped);
+}
+
+function cancelDmmSettle() {
+  if (dmmSettleTimer) {
+    clearInterval(dmmSettleTimer);
+    dmmSettleTimer = null;
+  }
+  dmmSettleStartMs = null;
+  dmmSettleTick = 0;
+}
+
+function triggerDmmSettle() {
+  cancelDmmSettle();
+  if (!isCircuitRunning() || state.dmmHold || !hasAttachedProbes(getEffectiveDmmState())) {
+    return;
+  }
+  dmmSettleStartMs = performance.now();
+  dmmSettleTick = 1;
+  dmmSettleTimer = setInterval(() => {
+    if (!isCircuitRunning() || state.dmmHold) {
+      cancelDmmSettle();
+      updateDmmPanel();
+      renderSchematic(svg, getRenderState());
+      return;
+    }
+    const elapsed = performance.now() - (dmmSettleStartMs ?? 0);
+    if (elapsed >= DMM_SETTLE_DURATION_MS) {
+      cancelDmmSettle();
+      updateDmmPanel();
+      renderSchematic(svg, getRenderState());
+      return;
+    }
+    dmmSettleTick += 1;
+    updateDmmPanel();
+    renderSchematic(svg, getRenderState());
+  }, 65);
+}
+
 function getDmmReadout(effectiveDmm = getEffectiveDmmState()) {
+  const running = isCircuitRunning();
+  if (!running) {
+    return measureMultimeter(state.components, effectiveDmm, {
+      requireRunning: true,
+      isRunning: false,
+    });
+  }
   if (state.dmmHold && state.dmmHeldMeasurement) {
     return state.dmmHeldMeasurement;
   }
@@ -425,7 +507,18 @@ function getDmmReadout(effectiveDmm = getEffectiveDmmState()) {
       subtitle: 'Drag Red (+) & Black (−) probes to circuit',
     };
   }
-  return measureMultimeter(state.components, effectiveDmm);
+  const exact = measureMultimeter(state.components, effectiveDmm, {
+    requireRunning: true,
+    isRunning: true,
+  });
+  if (dmmSettleStartMs !== null && !probeDrag && exact.ok) {
+    const elapsed = performance.now() - dmmSettleStartMs;
+    const progress = elapsed / DMM_SETTLE_DURATION_MS;
+    if (progress < 1) {
+      return formatDmmSettlingMeasurement(exact, progress, dmmSettleTick);
+    }
+  }
+  return exact;
 }
 
 function hasAttachedProbes(dmm = state.dmm) {
@@ -536,6 +629,14 @@ function placeTwoTerminal(type, from, to) {
       to: { ...to },
       value: 100,
     };
+  } else if (type === 'switch') {
+    comp = {
+      id: nextComponentId('S'),
+      type: 'switch',
+      from: { ...from },
+      to: { ...to },
+      closed: true,
+    };
   } else {
     comp = {
       id: nextComponentId('W'),
@@ -549,6 +650,38 @@ function placeTwoTerminal(type, from, to) {
   state.selectedId = comp.id;
   invalidateResults();
   commitHistory();
+  updateUI();
+}
+
+function toggleSwitchComponent(compId) {
+  const target = state.components.find(
+    (c) => c.id === compId && c.type === 'switch'
+  );
+  if (!target) return;
+
+  flushPendingValueCommit();
+  const beforeSnapshot = getSnapshot();
+  const nextClosed = target.closed === false;
+  state.components = state.components.map((c) =>
+    c.id === compId ? { ...c, closed: nextClosed } : c
+  );
+  const wasRunning = isCircuitRunning();
+  markModified();
+  commitHistory(beforeSnapshot);
+
+  if (wasRunning) {
+    state.solveResult = solveCircuit(state.components);
+    state.stopped = false;
+    state.dmmHold = false;
+    state.dmmHeldMeasurement = null;
+    if (isCircuitRunning() && hasAttachedProbes(getEffectiveDmmState())) {
+      triggerDmmSettle();
+    } else {
+      cancelDmmSettle();
+    }
+  } else {
+    invalidateResults();
+  }
   updateUI();
 }
 
@@ -626,6 +759,7 @@ function updateInspector() {
     voltage_source: 'DC Voltage Source',
     resistor: 'Resistor',
     wire: 'Wire',
+    switch: 'Switch (SPST)',
     ground: 'Ground Reference',
     dmm: 'Digital Multimeter',
   };
@@ -637,6 +771,9 @@ function updateInspector() {
     inspCoords.textContent = `Placed at (${comp.at.x}, ${comp.at.y}) · Instrument`;
   } else if (comp.type === 'voltage_source') {
     inspCoords.textContent = `−(${comp.from.x}, ${comp.from.y}) → +(${comp.to.x}, ${comp.to.y})`;
+  } else if (comp.type === 'switch') {
+    const stateTxt = comp.closed !== false ? 'ON (Closed)' : 'OFF (Open)';
+    inspCoords.textContent = `(${comp.from.x}, ${comp.from.y}) → (${comp.to.x}, ${comp.to.y}) · ${stateTxt}`;
   } else {
     inspCoords.textContent = `(${comp.from.x}, ${comp.from.y}) → (${comp.to.x}, ${comp.to.y})`;
   }
@@ -654,6 +791,16 @@ function updateInspector() {
   } else {
     inspValueGroup.hidden = true;
     inspFlipBtn.hidden = true;
+  }
+
+  if (inspSwitchBtn) {
+    if (comp.type === 'switch') {
+      inspSwitchBtn.hidden = false;
+      inspSwitchBtn.textContent =
+        comp.closed !== false ? 'Turn Switch OFF' : 'Turn Switch ON';
+    } else {
+      inspSwitchBtn.hidden = true;
+    }
   }
 }
 
@@ -842,18 +989,6 @@ function updateMeta() {
   gridSizeMeta.textContent = 'Infinite grid';
   const n = state.components.length;
   componentCount.textContent = `${n} ${n === 1 ? 'item' : 'items'}`;
-  if (state.hoverNode) {
-    const info = inspectNodeAtPoint(state.components, state.hoverNode, state.solveResult);
-    if (info.solved) {
-      cursorCoords.textContent = `Node (${state.hoverNode.x}, ${state.hoverNode.y}) · ${info.nodeId}: ${info.formattedVoltage}`;
-    } else if (info.connected) {
-      cursorCoords.textContent = `Node (${state.hoverNode.x}, ${state.hoverNode.y}) · Unsolved`;
-    } else {
-      cursorCoords.textContent = `Node (${state.hoverNode.x}, ${state.hoverNode.y}) · Unconnected`;
-    }
-  } else {
-    cursorCoords.textContent = 'Pointer: —';
-  }
   updateNodeHoverTooltip();
 }
 
@@ -1070,6 +1205,9 @@ function updateDmmPanel() {
   dmmReading.textContent = measurement.display;
   dmmUnit.textContent = measurement.unit;
   dmmSubtitle.textContent = measurement.subtitle;
+  if (dmmLcdScreen) {
+    dmmLcdScreen.classList.toggle('is-settling', Boolean(measurement.settling));
+  }
 }
 
 function showDmmPopover(anchorEl, titleText, hintText) {
@@ -1157,6 +1295,8 @@ function showCompPopover(anchorEl, compId) {
     compPopCurrent.textContent = info.formattedCurrent;
     if (info.type === 'wire') {
       compPopMeta.textContent = `Node ${info.nodeId} · ${info.direction}`;
+    } else if (info.type === 'switch') {
+      compPopMeta.textContent = info.direction;
     } else if (info.type === 'ground') {
       compPopMeta.textContent = '0 V Reference Node';
     } else {
@@ -1222,6 +1362,40 @@ function centerViewOnCircuit(resetZoom = false) {
   renderSchematic(svg, getRenderState());
 }
 
+function applyThemeUI() {
+  const isDark = state.theme === 'dark';
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  if (themeSwitchBtn) {
+    themeSwitchBtn.setAttribute('aria-checked', isDark ? 'true' : 'false');
+  }
+  if (themeLightBtn) {
+    themeLightBtn.classList.toggle('is-active', !isDark);
+    themeLightBtn.setAttribute('aria-pressed', !isDark ? 'true' : 'false');
+  }
+  if (themeDarkBtn) {
+    themeDarkBtn.classList.toggle('is-active', isDark);
+    themeDarkBtn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+  }
+}
+
+function setTheme(nextTheme) {
+  state.theme = nextTheme === 'dark' ? 'dark' : 'light';
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, state.theme);
+  } catch {
+    // Ignore storage restriction
+  }
+  applyThemeUI();
+}
+
+function updateLabelsToggleUI() {
+  if (!labelsToggleBtn) return;
+  labelsToggleBtn.setAttribute(
+    'aria-pressed',
+    state.showLabels ? 'true' : 'false'
+  );
+}
+
 function updateFlowToggleUI() {
   if (!flowToggleBtn) return;
   flowToggleBtn.setAttribute(
@@ -1233,6 +1407,7 @@ function updateFlowToggleUI() {
 }
 
 function updateUI() {
+  applyThemeUI();
   updateToolbar();
   updateHistoryButtons();
   updateInspector();
@@ -1241,6 +1416,7 @@ function updateUI() {
   updateSavedPanel();
   updateZoomUI();
   updateFlowToggleUI();
+  updateLabelsToggleUI();
   updateMeta();
   renderSchematic(svg, getRenderState());
 }
@@ -1249,7 +1425,14 @@ function runAnalysis() {
   flushPendingValueCommit();
   state.pendingStart = null;
   state.stopped = false;
+  state.dmmHold = false;
+  state.dmmHeldMeasurement = null;
   state.solveResult = solveCircuit(state.components);
+  if (isCircuitRunning() && hasAttachedProbes(getEffectiveDmmState())) {
+    triggerDmmSettle();
+  } else {
+    cancelDmmSettle();
+  }
   updateUI();
 }
 
@@ -1257,6 +1440,9 @@ function stopAnalysis() {
   state.pendingStart = null;
   state.solveResult = null;
   state.stopped = true;
+  state.dmmHold = false;
+  state.dmmHeldMeasurement = null;
+  cancelDmmSettle();
   updateUI();
 }
 
@@ -1376,6 +1562,14 @@ inspFlipBtn.addEventListener('click', () => {
   updateUI();
 });
 
+if (inspSwitchBtn) {
+  inspSwitchBtn.addEventListener('click', () => {
+    if (state.selectedId) {
+      toggleSwitchComponent(state.selectedId);
+    }
+  });
+}
+
 inspDeleteBtn.addEventListener('click', () => {
   if (state.selectedId) {
     removeComponent(state.selectedId);
@@ -1403,7 +1597,8 @@ copyOutputBtn.addEventListener('click', async () => {
 // Digital Multimeter Controls: Rotary Dial, Faceplate Buttons & Live Drag Probes
 function setDmmMode(mode) {
   if (!DIAL_ORDER.includes(mode)) return;
-  if (state.dmm.mode !== mode) {
+  const changed = state.dmm.mode !== mode;
+  if (changed) {
     state.dmm.mode = mode;
     state.dmmHold = false;
     state.dmmHeldMeasurement = null;
@@ -1416,6 +1611,9 @@ function setDmmMode(mode) {
   ) {
     state.activeTool = 'dmm';
   }
+  if (changed && isCircuitRunning() && hasAttachedProbes()) {
+    triggerDmmSettle();
+  }
   updateUI();
 }
 
@@ -1427,6 +1625,7 @@ for (const btn of dmmModeButtons) {
 
 function closeDmmAndDisconnectProbes() {
   const hadConnection = hasAttachedProbes(state.dmm);
+  cancelDmmSettle();
   state.dmmClosedByUser = true;
   state.dmm.posPoint = null;
   state.dmm.negPoint = null;
@@ -1448,10 +1647,27 @@ function closeDmmAndDisconnectProbes() {
 dmmCloseBtn.addEventListener('click', closeDmmAndDisconnectProbes);
 
 dmmHoldBtn.addEventListener('click', () => {
+  if (!isCircuitRunning()) {
+    state.dmmHold = false;
+    state.dmmHeldMeasurement = null;
+    cancelDmmSettle();
+    updateDmmPanel();
+    renderSchematic(svg, getRenderState());
+    return;
+  }
   state.dmmHold = !state.dmmHold;
-  state.dmmHeldMeasurement = state.dmmHold
-    ? measureMultimeter(state.components, state.dmm)
-    : null;
+  if (state.dmmHold) {
+    cancelDmmSettle();
+    state.dmmHeldMeasurement = measureMultimeter(state.components, state.dmm, {
+      requireRunning: true,
+      isRunning: true,
+    });
+  } else {
+    state.dmmHeldMeasurement = null;
+    if (hasAttachedProbes()) {
+      triggerDmmSettle();
+    }
+  }
   updateDmmPanel();
   renderSchematic(svg, getRenderState());
 });
@@ -1465,6 +1681,9 @@ dmmSwapBtn.addEventListener('click', () => {
   state.dmmHeldMeasurement = null;
   markModified();
   commitHistory();
+  if (isCircuitRunning() && hasAttachedProbes()) {
+    triggerDmmSettle();
+  }
   updateUI();
 });
 
@@ -1493,6 +1712,9 @@ dmmBranchBtn.addEventListener('click', () => {
   state.dmmHeldMeasurement = null;
   markModified();
   commitHistory();
+  if (isCircuitRunning()) {
+    triggerDmmSettle();
+  }
   updateUI();
 });
 
@@ -1517,10 +1739,16 @@ dmmBranchSelect.addEventListener('change', () => {
   state.dmmHeldMeasurement = null;
   markModified();
   commitHistory();
+  if (isCircuitRunning() && hasAttachedProbes()) {
+    triggerDmmSettle();
+  } else {
+    cancelDmmSettle();
+  }
   updateUI();
 });
 
 dmmDisconnectBtn.addEventListener('click', () => {
+  cancelDmmSettle();
   state.dmm.posPoint = null;
   state.dmm.negPoint = null;
   state.dmm.branchId = null;
@@ -1540,6 +1768,7 @@ dmmDisconnectBtn.addEventListener('click', () => {
 
 dmmDetachPosBtn.addEventListener('click', (e) => {
   e.stopPropagation();
+  cancelDmmSettle();
   state.dmm.posPoint = null;
   state.dmm.branchId = null;
   state.dmmHold = false;
@@ -1551,6 +1780,7 @@ dmmDetachPosBtn.addEventListener('click', (e) => {
 
 dmmDetachNegBtn.addEventListener('click', (e) => {
   e.stopPropagation();
+  cancelDmmSettle();
   state.dmm.negPoint = null;
   state.dmm.branchId = null;
   state.dmmHold = false;
@@ -1819,6 +2049,9 @@ window.addEventListener('pointermove', (e) => {
       state.dmmHold = false;
       state.dmmHeldMeasurement = null;
       markModified();
+      if (isCircuitRunning() && hasAttachedProbes()) {
+        triggerDmmSettle();
+      }
       updateDmmPanel();
       renderSchematic(svg, getRenderState());
     }
@@ -1879,6 +2112,7 @@ function finishProbeDrag() {
   }
 
   if (finished.isOverDock) {
+    cancelDmmSettle();
     if (finished.kind === 'pos') {
       state.dmm.posPoint = null;
     } else {
@@ -1911,6 +2145,9 @@ function finishProbeDrag() {
     state.dmmHeldMeasurement = null;
     markModified();
     commitHistory();
+    if (isCircuitRunning()) {
+      triggerDmmSettle();
+    }
     updateUI();
     return;
   }
@@ -1933,6 +2170,9 @@ function finishProbeDrag() {
     }
     markModified();
     commitHistory();
+    if (isCircuitRunning() && hasAttachedProbes()) {
+      triggerDmmSettle();
+    }
     updateUI();
     return;
   }
@@ -2013,6 +2253,7 @@ savedListEl.addEventListener('click', (e) => {
     state.activeTool = 'select';
     state.solveResult = null;
     state.stopped = false;
+    cancelDmmSettle();
     state.activeSaveId = record.id;
     state.hasUnsavedChanges = false;
     state.saveError = '';
@@ -2051,6 +2292,28 @@ if (dmmToolBtn) {
   });
 }
 
+// Theme switch & light/dark option buttons
+if (themeLightBtn) {
+  themeLightBtn.addEventListener('click', () => setTheme('light'));
+}
+if (themeDarkBtn) {
+  themeDarkBtn.addEventListener('click', () => setTheme('dark'));
+}
+if (themeSwitchBtn) {
+  themeSwitchBtn.addEventListener('click', () => {
+    setTheme(state.theme === 'dark' ? 'light' : 'dark');
+  });
+}
+
+// Lower-right schematic labels toggle
+if (labelsToggleBtn) {
+  labelsToggleBtn.addEventListener('click', () => {
+    state.showLabels = !state.showLabels;
+    updateLabelsToggleUI();
+    renderSchematic(svg, getRenderState());
+  });
+}
+
 // Zoom, center view & flow toolbar actions
 zoomOutBtn.addEventListener('click', () => setZoom(state.zoom * 0.85));
 zoomInBtn.addEventListener('click', () => setZoom(state.zoom * 1.18));
@@ -2066,6 +2329,15 @@ flowToggleBtn.addEventListener('click', () => {
 let pointerDownNode = null;
 let dragState = null;
 let spacePressed = false;
+
+const PLACEMENT_TOOLS = new Set([
+  'voltage_source',
+  'resistor',
+  'wire',
+  'switch',
+  'ground',
+  'dmm',
+]);
 
 function readRawGridPointFromPointer(e) {
   const rect = svg.getBoundingClientRect();
@@ -2083,6 +2355,20 @@ function readNearestNodeFromPointer(e, threshold = 15) {
   const scaledThreshold = threshold / Math.min(1.5, Math.max(0.45, state.zoom));
   const dist = Math.hypot(worldPt.x - px.x, worldPt.y - px.y);
   return dist <= scaledThreshold ? gridPt : null;
+}
+
+function resolvePlacementNodeFromEvent(e) {
+  const rect = svg.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const worldPt = clientToWorld(e.clientX, e.clientY, rect, getViewBox());
+  return resolvePlacementPoint({
+    worldX: worldPt.x,
+    worldY: worldPt.y,
+    components: state.components,
+    padding: PADDING,
+    cell: CELL,
+    zoom: state.zoom,
+  });
 }
 
 function findCompGroupFromEvent(e) {
@@ -2209,6 +2495,31 @@ svg.addEventListener('pointermove', (e) => {
     return;
   }
 
+  if (
+    PLACEMENT_TOOLS.has(state.activeTool) ||
+    state.activeTool === 'probe_pos' ||
+    state.activeTool === 'probe_neg'
+  ) {
+    hideCompPopover();
+    if (!dmmToolBtn?.matches(':hover')) {
+      hideDmmPopover();
+    }
+    const node = PLACEMENT_TOOLS.has(state.activeTool)
+      ? resolvePlacementNodeFromEvent(e)
+      : readNearestNodeFromPointer(e, 16);
+    const changed =
+      (node && !state.hoverNode) ||
+      (!node && state.hoverNode) ||
+      (node && state.hoverNode && !pointsEqual(node, state.hoverNode));
+
+    if (changed) {
+      state.hoverNode = node;
+      updateMeta();
+      renderSchematic(svg, getRenderState());
+    }
+    return;
+  }
+
   const hoveredComp = findCompGroupFromEvent(e);
   const hoveredDmm =
     hoveredComp && hoveredComp.dataset.compType === 'dmm' ? hoveredComp : null;
@@ -2239,7 +2550,6 @@ svg.addEventListener('pointermove', (e) => {
 
   if (hoveredComp && !nearConnectedNode) {
     showCompPopover(hoveredComp, hoveredComp.dataset.compId);
-    cursorCoords.textContent = `Component: ${hoveredComp.dataset.compId}`;
     if (state.hoverNode) {
       state.hoverNode = null;
       updateNodeHoverTooltip();
@@ -2295,6 +2605,11 @@ function finishComponentDrag() {
   dragState = null;
   if (finished.moved) {
     commitHistory(finished.beforeSnapshot);
+  } else {
+    const clickedComp = state.components.find((c) => c.id === finished.compId);
+    if (clickedComp && clickedComp.type === 'switch') {
+      toggleSwitchComponent(clickedComp.id);
+    }
   }
 }
 
@@ -2312,30 +2627,15 @@ svg.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  const node = readNearestNodeFromPointer(e, 16);
+  const isPlacementTool = PLACEMENT_TOOLS.has(state.activeTool);
+  const node = isPlacementTool
+    ? resolvePlacementNodeFromEvent(e)
+    : readNearestNodeFromPointer(e, 16);
   const directCompGroup = e.target.closest('[data-comp-id]');
   const underlyingCompGroup = findCompGroupFromEvent(e);
-  const nodeIsConnected = node
-    ? isPointConnectedToCircuit(state.components, node)
-    : false;
-  const compGroup =
-    directCompGroup ||
-    (underlyingCompGroup && (!node || !nodeIsConnected) ? underlyingCompGroup : null);
+  const compGroup = directCompGroup || underlyingCompGroup;
 
-  const canDirectSelect =
-    state.activeTool === 'select' ||
-    (compGroup &&
-      !state.pendingStart &&
-      !['delete', 'probe_branch', 'probe_pos', 'probe_neg'].includes(
-        state.activeTool
-      ));
-
-  if (canDirectSelect) {
-    if (state.activeTool !== 'select') {
-      state.activeTool = 'select';
-      state.pendingStart = null;
-      updateToolbar();
-    }
+  if (state.activeTool === 'select') {
     if (compGroup) {
       const compId = compGroup.dataset.compId;
       const beforeSnapshot = getSnapshot();
@@ -2373,6 +2673,9 @@ svg.addEventListener('pointerdown', (e) => {
         state.activeTool = 'dmm';
         markModified();
         commitHistory();
+        if (isCircuitRunning()) {
+          triggerDmmSettle();
+        }
         updateUI();
       }
     }
@@ -2387,6 +2690,9 @@ svg.addEventListener('pointerdown', (e) => {
     state.activeTool = 'dmm';
     markModified();
     commitHistory();
+    if (isCircuitRunning()) {
+      triggerDmmSettle();
+    }
     updateUI();
     return;
   }
@@ -2397,6 +2703,9 @@ svg.addEventListener('pointerdown', (e) => {
     state.activeTool = 'dmm';
     markModified();
     commitHistory();
+    if (isCircuitRunning()) {
+      triggerDmmSettle();
+    }
     updateUI();
     return;
   }
@@ -2407,6 +2716,15 @@ svg.addEventListener('pointerdown', (e) => {
   }
 
   if (state.activeTool === 'dmm') {
+    const clickedSwitch =
+      compGroup &&
+      state.components.find(
+        (c) => c.id === compGroup.dataset.compId && c.type === 'switch'
+      );
+    if (clickedSwitch) {
+      toggleSwitchComponent(clickedSwitch.id);
+      return;
+    }
     placeDmmDevice(node);
     return;
   }
@@ -2415,6 +2733,8 @@ svg.addEventListener('pointerdown', (e) => {
   pointerDownNode = node;
   if (!state.pendingStart) {
     state.pendingStart = node;
+    state.hoverNode = node;
+    updateMeta();
     renderSchematic(svg, getRenderState());
   } else if (pointsEqual(state.pendingStart, node)) {
     state.pendingStart = null;
@@ -2442,7 +2762,9 @@ svg.addEventListener('pointerup', (e) => {
     pointerDownNode = null;
     return;
   }
-  const releaseNode = readNearestNodeFromPointer(e, 16);
+  const releaseNode = PLACEMENT_TOOLS.has(state.activeTool)
+    ? resolvePlacementNodeFromEvent(e)
+    : readNearestNodeFromPointer(e, 16);
   if (releaseNode && !pointsEqual(releaseNode, state.pendingStart)) {
     const start = state.pendingStart;
     state.pendingStart = null;
@@ -2455,11 +2777,28 @@ svg.addEventListener('pointerup', (e) => {
 
 // Keep infinite SVG viewBox aspect ratio accurate on container resize
 if (typeof ResizeObserver !== 'undefined') {
+  let resizeRafId = 0;
+  let lastWidth = 0;
+  let lastHeight = 0;
+  const observedEl = svg.parentElement || svg;
   const resizeObserver = new ResizeObserver(() => {
-    updateNodeHoverTooltip();
-    renderSchematic(svg, getRenderState());
+    const rect = svg.getBoundingClientRect();
+    if (
+      Math.abs(rect.width - lastWidth) < 0.5 &&
+      Math.abs(rect.height - lastHeight) < 0.5
+    ) {
+      return;
+    }
+    lastWidth = rect.width;
+    lastHeight = rect.height;
+    if (resizeRafId) cancelAnimationFrame(resizeRafId);
+    resizeRafId = requestAnimationFrame(() => {
+      resizeRafId = 0;
+      updateNodeHoverTooltip();
+      renderSchematic(svg, getRenderState());
+    });
   });
-  resizeObserver.observe(svg);
+  resizeObserver.observe(observedEl);
 }
 
 // Keyboard shortcuts
@@ -2504,25 +2843,6 @@ window.addEventListener('keydown', (e) => {
       redoAction();
       return;
     }
-  }
-
-  const keyToolMap = {
-    '1': 'voltage_source',
-    '2': 'resistor',
-    '3': 'wire',
-    '4': 'ground',
-    '5': 'dmm',
-    '6': 'delete',
-  };
-
-  if (keyToolMap[e.key]) {
-    const mapped = keyToolMap[e.key];
-    if (mapped === 'dmm' && isDmmSelected()) {
-      closeDmmAndDisconnectProbes();
-      return;
-    }
-    setTool(state.activeTool === mapped ? 'select' : mapped);
-    return;
   }
 
   if (e.key === 'Escape') {
