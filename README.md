@@ -101,7 +101,7 @@
 ```bash
 # Install dependencies
 npm install
-if doesn't work use:
+#if doesn't work use:
 npm install --legacy-peer-deps
 
 # Start the development server on http://localhost:3000
