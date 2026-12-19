@@ -21,13 +21,13 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="./src/styles.css" />
   </head>
   <body>
     <div class="app-shell">
       <header class="top-bar">
         <div class="brand-cluster">
-          <a href="/" class="brand-title">
+          <a href="./index.html" class="brand-title">
             <span class="brand-mark" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="5" cy="12" r="2.2" />
@@ -126,6 +126,21 @@
               <button
                 type="button"
                 class="tool-btn"
+                data-tool="current_source"
+                aria-pressed="false"
+              >
+                <span class="tool-glyph" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="8" />
+                    <path d="M12 16V8" />
+                    <path d="M9 11l3-3 3 3" />
+                  </svg>
+                </span>
+                <span class="tool-name">Current Source</span>
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
                 data-tool="resistor"
                 aria-pressed="false"
               >
@@ -218,7 +233,7 @@
           <section class="panel-section inspector-section" aria-label="Selected component inspector">
             <h2 class="section-heading">Component Properties</h2>
             <div id="inspector-empty" class="empty-note">
-              Select a DC voltage source or resistor on the grid to edit its value, flip polarity, or remove it.
+              Select a DC voltage source, current source, or resistor on the grid to edit its value, flip polarity/direction, or remove it.
             </div>
 
             <form id="inspector-form" class="inspector-form" hidden>
@@ -812,16 +827,16 @@
     >
       <div class="comp-pop-header">
         <span id="comp-pop-title" class="comp-pop-title">R1 · Resistor</span>
-        <span id="comp-pop-value" class="comp-pop-value">100 Ω</span>
+        <span id="comp-pop-value" class="comp-pop-value">1000 Ω</span>
       </div>
       <div id="comp-pop-body" class="comp-pop-body">
         <div class="comp-pop-stat">
           <span class="comp-pop-label">Voltage</span>
-          <span id="comp-pop-voltage" class="comp-pop-num">5.000 V</span>
+          <span id="comp-pop-voltage" class="comp-pop-num">6.000 V</span>
         </div>
         <div class="comp-pop-stat">
           <span class="comp-pop-label">Current</span>
-          <span id="comp-pop-current" class="comp-pop-num">50.00 mA</span>
+          <span id="comp-pop-current" class="comp-pop-num">6.00 mA</span>
         </div>
       </div>
       <div id="comp-pop-meta" class="comp-pop-meta">Flow: N1 → N2</div>
@@ -829,6 +844,6 @@
 
     <div id="dmm-drag-probe" class="dmm-drag-probe" hidden></div>
 
-    <script type="module" src="/src/main.js"></script>
+    <script src="./app.js"></script>
   </body>
 </html>

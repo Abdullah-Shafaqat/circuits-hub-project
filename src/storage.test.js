@@ -36,7 +36,7 @@ test('saves, loads, updates, and deletes circuits cleanly', () => {
   // Verify deep clone independence
   starter[0].value = 99;
   const loaded = loadSavedCircuits(storage);
-  assert.equal(loaded[0].components[0].value, 10);
+  assert.equal(loaded[0].components[0].value, 12);
 
   // Update existing circuit
   const updatedCircuit = createStarterCircuit().map((c) =>
@@ -63,3 +63,23 @@ test('saves, loads, updates, and deletes circuits cleanly', () => {
   const afterDel = deleteSavedCircuit(saved.record.id, storage);
   assert.equal(afterDel.length, 0);
 });
+
+test('handles restricted storage that throws SecurityError without crashing', () => {
+  const brokenStorage = {
+    getItem() {
+      throw new Error('SecurityError: Access denied');
+    },
+    setItem() {
+      throw new Error('SecurityError: Access denied');
+    },
+  };
+
+  assert.deepEqual(loadSavedCircuits(brokenStorage), []);
+  const res = saveNewCircuit(
+    { name: 'Offline Test', components: createStarterCircuit() },
+    brokenStorage
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.record.name, 'Offline Test');
+});
+

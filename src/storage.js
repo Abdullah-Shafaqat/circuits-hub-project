@@ -4,11 +4,23 @@ function cloneData(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+const memoryStore = new Map();
+const fallbackStorage = {
+  getItem: (key) => (memoryStore.has(key) ? memoryStore.get(key) : null),
+  setItem: (key, value) => memoryStore.set(key, String(value)),
+};
+
 function getDefaultStorage() {
-  if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage;
+  if (typeof window === 'undefined') return fallbackStorage;
+  try {
+    const ls = window.localStorage;
+    if (ls && typeof ls.getItem === 'function' && typeof ls.setItem === 'function') {
+      return ls;
+    }
+  } catch {
+    // Restricted file:// or sandboxed context; fall back to in-memory storage
   }
-  return null;
+  return fallbackStorage;
 }
 
 export function loadSavedCircuits(storage = getDefaultStorage()) {
@@ -28,7 +40,15 @@ export function loadSavedCircuits(storage = getDefaultStorage()) {
 
 function persistCircuits(storage, records) {
   if (!storage) return;
-  storage.setItem(STORAGE_KEY, JSON.stringify(records));
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(records));
+  } catch {
+    try {
+      fallbackStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    } catch {
+      // Ignore storage errors
+    }
+  }
 }
 
 export function saveNewCircuit(

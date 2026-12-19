@@ -978,10 +978,10 @@ pre:focus-visible {
 
 .canvas-viewport {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
   width: 100%;
   height: clamp(460px, calc(100vh - 13.5rem), 660px);
-  min-height: 0;
+  min-height: 380px;
   overflow: hidden;
   display: block;
   padding: 0.25rem 0 0;
@@ -1377,6 +1377,17 @@ pre:focus-visible {
   font-size: 13px;
   font-weight: 700;
   fill: var(--text-secondary);
+}
+
+.comp-current-arrow-shaft {
+  stroke: var(--accent-primary);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+}
+
+.comp-current-arrow-head {
+  fill: var(--accent-primary);
+  stroke: none;
 }
 
 .junction-dot {
@@ -2732,6 +2743,14 @@ pre:focus-visible {
 :root[data-theme='dark'] .comp-source-circle {
   fill: #0f172a;
   stroke: #e2e8f0;
+}
+
+:root[data-theme='dark'] .comp-current-arrow-shaft {
+  stroke: #60a5fa;
+}
+
+:root[data-theme='dark'] .comp-current-arrow-head {
+  fill: #60a5fa;
 }
 
 :root[data-theme='dark'] .comp-terminal-dot {

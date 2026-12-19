@@ -445,6 +445,183 @@ function renderVoltageSource(comp, isSelected, showLabels = true) {
   return g;
 }
 
+function renderCurrentSource(comp, isSelected, showLabels = true) {
+  // comp.from is arrow tail (current enters), comp.to is arrow head (current exits)
+  const a = toPx(comp.from);
+  const b = toPx(comp.to);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const px = -uy;
+  const py = ux;
+
+  const cx = (a.x + b.x) / 2;
+  const cy = (a.y + b.y) / 2;
+  const radius = Math.min(20, len * 0.28);
+
+  const rimTail = { x: cx - ux * radius, y: cy - uy * radius };
+  const rimHead = { x: cx + ux * radius, y: cy + uy * radius };
+
+  const g = el('g', {
+    class: `comp-group${isSelected ? ' is-selected' : ''}`,
+    'data-comp-id': comp.id,
+  });
+
+  if (isSelected) {
+    g.appendChild(
+      el('circle', {
+        cx,
+        cy,
+        r: radius + 4,
+        class: 'comp-select-halo',
+      })
+    );
+  }
+
+  g.appendChild(
+    el('line', {
+      x1: a.x,
+      y1: a.y,
+      x2: b.x,
+      y2: b.y,
+      class: 'comp-hitbox',
+    })
+  );
+
+  const isHoriz = Math.abs(ux) >= Math.abs(uy);
+  g.appendChild(
+    el('rect', {
+      x: isHoriz ? cx - 28 : cx - 64,
+      y: isHoriz ? cy - 46 : cy - 24,
+      width: isHoriz ? 56 : 88,
+      height: isHoriz ? 70 : 48,
+      fill: 'rgba(0, 0, 0, 0)',
+      'pointer-events': 'all',
+    })
+  );
+
+  // Leads
+  g.appendChild(
+    el('line', {
+      x1: a.x,
+      y1: a.y,
+      x2: rimTail.x,
+      y2: rimTail.y,
+      class: 'comp-stroke',
+    })
+  );
+  g.appendChild(
+    el('line', {
+      x1: rimHead.x,
+      y1: rimHead.y,
+      x2: b.x,
+      y2: b.y,
+      class: 'comp-stroke',
+    })
+  );
+  g.appendChild(el('circle', { cx: a.x, cy: a.y, r: 3.1, class: 'comp-terminal-dot' }));
+  g.appendChild(el('circle', { cx: b.x, cy: b.y, r: 3.1, class: 'comp-terminal-dot' }));
+
+  // Source body circle
+  g.appendChild(
+    el('circle', {
+      cx,
+      cy,
+      r: radius,
+      class: 'comp-source-circle',
+    })
+  );
+
+  // Directional arrow inside circle pointing from `from` -> `to`
+  const shaftStart = { x: cx - ux * (radius * 0.58), y: cy - uy * (radius * 0.58) };
+  const shaftEnd = { x: cx + ux * (radius * 0.3), y: cy + uy * (radius * 0.3) };
+  const arrowTip = { x: cx + ux * (radius * 0.62), y: cy + uy * (radius * 0.62) };
+  const arrowLeft = {
+    x: cx + ux * (radius * 0.14) + px * (radius * 0.28),
+    y: cy + uy * (radius * 0.14) + py * (radius * 0.28),
+  };
+  const arrowRight = {
+    x: cx + ux * (radius * 0.14) - px * (radius * 0.28),
+    y: cy + uy * (radius * 0.14) - py * (radius * 0.28),
+  };
+
+  g.appendChild(
+    el('line', {
+      x1: shaftStart.x,
+      y1: shaftStart.y,
+      x2: shaftEnd.x,
+      y2: shaftEnd.y,
+      class: 'comp-current-arrow-shaft',
+    })
+  );
+  g.appendChild(
+    el('polygon', {
+      points: `${arrowTip.x},${arrowTip.y} ${arrowLeft.x},${arrowLeft.y} ${arrowRight.x},${arrowRight.y}`,
+      class: 'comp-current-arrow-head',
+    })
+  );
+
+  if (showLabels) {
+    const isHorizontal = Math.abs(ux) >= Math.abs(uy);
+    let lx = cx;
+    let ly = cy;
+    let anchor = 'middle';
+    if (isHorizontal) {
+      ly = cy - radius - 16;
+    } else {
+      lx = cx - radius - 10;
+      ly = cy;
+      anchor = 'end';
+    }
+
+    const valText = formatCurrent(comp.value);
+    const boxW = Math.max(54, Math.max(comp.id.length, valText.length) * 7.5 + 14);
+    const boxH = 28;
+    const boxX = isHorizontal ? lx - boxW / 2 : lx - boxW + 6;
+    const boxY = isHorizontal ? ly - 13 : ly - 15;
+
+    g.appendChild(
+      el('rect', {
+        x: boxX,
+        y: boxY,
+        width: boxW,
+        height: boxH,
+        rx: 5,
+        class: 'comp-label-bg',
+      })
+    );
+
+    g.appendChild(
+      el(
+        'text',
+        {
+          x: lx,
+          y: isHorizontal ? ly - 2 : ly - 3,
+          'text-anchor': anchor,
+          class: 'comp-label',
+        },
+        comp.id
+      )
+    );
+    g.appendChild(
+      el(
+        'text',
+        {
+          x: lx,
+          y: isHorizontal ? ly + 11 : ly + 11,
+          'text-anchor': anchor,
+          class: 'comp-value',
+        },
+        valText
+      )
+    );
+  }
+
+  return g;
+}
+
 function renderSwitch(comp, isSelected, showLabels = true) {
   const isClosed = comp.closed !== false;
   const a = toPx(comp.from);
@@ -890,7 +1067,7 @@ function renderSolvedOverlays(solveResult, components, showCurrentFlow = true) {
     const ny = ux;
 
     if (showCurrentFlow) {
-      if (b.type === 'voltage_source') {
+      if (b.type === 'voltage_source' || b.type === 'current_source') {
         const radius = Math.min(20, len * 0.28);
         const midX = (fromPx.x + toPxPt.x) / 2;
         const midY = (fromPx.y + toPxPt.y) / 2;
@@ -976,7 +1153,9 @@ function renderDmmOverlay(dmm, components, probeDragPreview = null, vb = null) {
     const branch = components.find(
       (c) =>
         c.id === activeBranchId &&
-        (c.type === 'resistor' || c.type === 'voltage_source')
+        (c.type === 'resistor' ||
+          c.type === 'voltage_source' ||
+          c.type === 'current_source')
     );
     if (branch) {
       const a = toPx(branch.from);
@@ -1283,7 +1462,11 @@ export function renderSchematic(svg, state) {
   const compLayer = el('g', { class: 'components-layer' });
   const wires = components.filter((c) => c.type === 'wire');
   const active = components.filter(
-    (c) => c.type === 'resistor' || c.type === 'voltage_source' || c.type === 'switch'
+    (c) =>
+      c.type === 'resistor' ||
+      c.type === 'voltage_source' ||
+      c.type === 'current_source' ||
+      c.type === 'switch'
   );
   const grounds = components.filter((c) => c.type === 'ground');
   const dmmDevices = components.filter((c) => c.type === 'dmm');
@@ -1294,6 +1477,8 @@ export function renderSchematic(svg, state) {
       compLayer.appendChild(renderResistor(c, c.id === selectedId, showLabels !== false));
     } else if (c.type === 'switch') {
       compLayer.appendChild(renderSwitch(c, c.id === selectedId, showLabels !== false));
+    } else if (c.type === 'current_source') {
+      compLayer.appendChild(renderCurrentSource(c, c.id === selectedId, showLabels !== false));
     } else {
       compLayer.appendChild(renderVoltageSource(c, c.id === selectedId, showLabels !== false));
     }

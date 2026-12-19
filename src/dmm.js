@@ -399,10 +399,12 @@ export function measureMultimeter(components, dmmState, options = {}) {
       };
     }
 
-    // 1. Exact terminal coordinate match to a resistor or voltage source
+    // 1. Exact terminal coordinate match to a resistor, voltage source, or current source
     const exactCompMatch = components.filter(
       (c) =>
-        (c.type === 'resistor' || c.type === 'voltage_source') &&
+        (c.type === 'resistor' ||
+          c.type === 'voltage_source' ||
+          c.type === 'current_source') &&
         ((pointsEqual(c.from, posPoint) && pointsEqual(c.to, negPoint)) ||
           (pointsEqual(c.from, negPoint) && pointsEqual(c.to, posPoint)))
     );
@@ -539,8 +541,11 @@ export function pickDefaultDmmTargets(components) {
   const ground = components.find((c) => c.type === 'ground');
   const firstBranch =
     components.find((c) => c.type === 'resistor') ||
-    components.find((c) => c.type === 'voltage_source');
-  const firstSource = components.find((c) => c.type === 'voltage_source');
+    components.find((c) => c.type === 'voltage_source') ||
+    components.find((c) => c.type === 'current_source');
+  const firstSource =
+    components.find((c) => c.type === 'voltage_source') ||
+    components.find((c) => c.type === 'current_source');
 
   let posPoint = null;
   let negPoint = ground ? { ...ground.at } : null;

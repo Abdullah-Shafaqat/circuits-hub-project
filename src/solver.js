@@ -40,7 +40,7 @@ export function getSegmentPoints(from, to) {
 }
 
 /**
- * Default starter circuit: one DC voltage source (10 V) and two resistors in series (100 Ω each).
+ * Default starter circuit: one DC voltage source (12 V) and two resistors in series (1 kΩ each, 6.00 mA).
  */
 export function createStarterCircuit() {
   return [
@@ -49,7 +49,7 @@ export function createStarterCircuit() {
       type: 'voltage_source',
       from: { x: 10, y: 12 }, // '-' terminal
       to: { x: 10, y: 8 },   // '+' terminal
-      value: 10,
+      value: 12,
     },
     {
       id: 'W1',
@@ -62,7 +62,7 @@ export function createStarterCircuit() {
       type: 'resistor',
       from: { x: 12, y: 8 },
       to: { x: 18, y: 8 },
-      value: 100,
+      value: 1000,
     },
     {
       id: 'W2',
@@ -75,7 +75,7 @@ export function createStarterCircuit() {
       type: 'resistor',
       from: { x: 20, y: 8 },
       to: { x: 20, y: 12 },
-      value: 100,
+      value: 1000,
     },
     {
       id: 'W3',
@@ -206,12 +206,15 @@ export function solveCircuit(components) {
   }
 
   const activeBranches = components.filter(
-    (c) => c.type === 'resistor' || c.type === 'voltage_source'
+    (c) =>
+      c.type === 'resistor' ||
+      c.type === 'voltage_source' ||
+      c.type === 'current_source'
   );
   if (activeBranches.length === 0) {
     return {
       ok: false,
-      error: 'Add at least one DC voltage source and resistor to solve the circuit.',
+      error: 'Add at least one DC source (voltage or current) and resistor to solve the circuit.',
     };
   }
 
@@ -455,6 +458,7 @@ export function solveCircuit(components) {
   // so MNA handles it cleanly! Only check shorted voltage sources explicitly.
   const resistors = components.filter((c) => c.type === 'resistor');
   const sources = components.filter((c) => c.type === 'voltage_source');
+  const currentSources = components.filter((c) => c.type === 'current_source');
 
   for (const s of sources) {
     const nn = nodeOfPoint(s.from).index;
@@ -513,11 +517,22 @@ export function solveCircuit(components) {
     z[row] = s.value;
   });
 
+  // Stamp independent DC current sources:
+  // s.from = arrow tail (current enters source), s.to = arrow head (current exits source into node)
+  // KCL sum(leaving) = sum(injected) => +s.value at 'to', -s.value at 'from'
+  for (const s of currentSources) {
+    const nn = nodeOfPoint(s.from).index;
+    const np = nodeOfPoint(s.to).index;
+    if (np > 0) z[np - 1] += s.value;
+    if (nn > 0) z[nn - 1] -= s.value;
+  }
+
   const solution = solveLinearSystem(A, z);
   if (!solution) {
     return {
       ok: false,
-      error: 'Singular circuit matrix: check for conflicting parallel voltage sources or shorted loops.',
+      error:
+        'Singular circuit matrix: check for conflicting parallel voltage sources, open-circuited or conflicting series current sources, or shorted loops.',
     };
   }
 
@@ -600,6 +615,33 @@ export function solveCircuit(components) {
       power: Math.abs(s.value * delivered),
     });
   });
+
+  for (const s of currentSources) {
+    const fromNode = nodeOfPoint(s.from);
+    const toNode = nodeOfPoint(s.to);
+    const va = voltagesByIndex.get(fromNode.index);
+    const vb = voltagesByIndex.get(toNode.index);
+    const delivered = Math.abs(s.value) < 1e-12 ? 0 : s.value;
+    const isForward = delivered >= 0;
+    const vDrop = Math.abs(vb - va) < 1e-12 ? 0 : Math.abs(vb - va);
+
+    branches.push({
+      id: s.id,
+      type: s.type,
+      value: s.value,
+      unit: 'A',
+      fromNode: fromNode.id,
+      toNode: toNode.id,
+      voltage: vDrop,
+      signedCurrent: delivered,
+      current: Math.abs(delivered),
+      directionFromNode: isForward ? fromNode.id : toNode.id,
+      directionToNode: isForward ? toNode.id : fromNode.id,
+      directionFromPoint: isForward ? s.from : s.to,
+      directionToPoint: isForward ? s.to : s.from,
+      power: Math.abs((vb - va) * delivered),
+    });
+  }
 
   for (const r of resistors) {
     const fromNode = nodeOfPoint(r.from);
@@ -970,6 +1012,7 @@ export function inspectComponentElectrical(
   const typeLabels = {
     resistor: 'Resistor',
     voltage_source: 'DC Voltage Source',
+    current_source: 'DC Current Source',
     wire: 'Wire Conductor',
     switch: 'Switch',
     ground: 'Ground Reference',
@@ -1019,7 +1062,11 @@ export function inspectComponentElectrical(
     };
   }
 
-  if (comp.type === 'resistor' || comp.type === 'voltage_source') {
+  if (
+    comp.type === 'resistor' ||
+    comp.type === 'voltage_source' ||
+    comp.type === 'current_source'
+  ) {
     const branch = res.branches.find((b) => b.id === comp.id);
     const fromInfo = res.nodeMap[pointKey(comp.from)];
     const toInfo = res.nodeMap[pointKey(comp.to)];
@@ -1034,6 +1081,10 @@ export function inspectComponentElectrical(
       current < 1e-9
         ? `${fromNode} ↔ ${toNode}`
         : `${branch.directionFromNode} → ${branch.directionToNode}`;
+    const valueText =
+      comp.type === 'current_source'
+        ? formatCurrent(comp.value)
+        : `${comp.value} ${comp.type === 'voltage_source' ? 'V' : 'Ω'}`;
 
     return {
       found: true,
@@ -1041,7 +1092,7 @@ export function inspectComponentElectrical(
       id: comp.id,
       type: comp.type,
       label: typeLabels[comp.type],
-      valueText: `${comp.value} ${comp.type === 'voltage_source' ? 'V' : 'Ω'}`,
+      valueText,
       fromNode,
       toNode,
       voltage: drop,
@@ -1120,7 +1171,11 @@ export function inspectComponentElectrical(
       });
       if (touchingOthers.length === 1) {
         const onlyComp = touchingOthers[0];
-        if (onlyComp.type === 'resistor' || onlyComp.type === 'voltage_source') {
+        if (
+          onlyComp.type === 'resistor' ||
+          onlyComp.type === 'voltage_source' ||
+          onlyComp.type === 'current_source'
+        ) {
           const b = res.branches.find((br) => br.id === onlyComp.id);
           if (b) {
             wireCurrent = b.current;

@@ -1,6 +1,6 @@
-# Circuits Hub — Complete Build Prompt History
+# Circuits Hub — Complete Prompts & Results Log
 
-This document describes all the prompts used to build **Circuits Hub** from the very first prototype to the finished interactive DC circuit simulator and live Digital Multimeter workbench. Each section pairs a refined, clear version of the prompt with a summary of what it added to the application.
+This document records every prompt used to build **Circuits Hub** from the initial prototype to the present, along with whether each prompt worked, any issues encountered, and the verified result.
 
 ---
 
@@ -8,9 +8,11 @@ This document describes all the prompts used to build **Circuits Hub** from the 
 **Refined Prompt:**
 > Build a single-page web application using plain HTML, CSS, and JavaScript. Provide an interactive schematic grid where users can place a DC voltage source, resistors, wires, and a ground reference, connect them together, and edit component values. Add a **Run** button that solves the circuit using Modified Nodal Analysis (MNA) and prints every node voltage and branch current, preloaded with a working starter circuit containing one DC source and two resistors in series.
 
-**What It Built:**
-- Core three-column workbench layout (`Components Library` & `Component Properties` on the left, interactive SVG schematic grid in the center, and `Nodal Analysis Output` on the right).
-- Modified Nodal Analysis solver supporting series and parallel DC circuits, validation errors (missing ground, floating nodes, short circuits), and a default `10 V` + two `100 Ω` resistors starter circuit.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Built the three-column workbench (`Components Library` & `Component Properties` on the left, interactive SVG schematic grid in the center, and `Nodal Analysis Output` on the right).
+- Implemented the MNA DC solver (`src/solver.js`) with union-find net collapsing, Gaussian elimination with partial pivoting, validation errors (missing ground, floating nodes, short circuits, non-positive resistance), and the starter `10 V` + two `100 Ω` series resistors circuit (`GND = 0.000 V`, `N1 = 10.000 V`, `N2 = 5.000 V`, `50.00 mA`).
 
 ---
 
@@ -18,9 +20,10 @@ This document describes all the prompts used to build **Circuits Hub** from the 
 **Refined Prompt:**
 > Add an interactive Digital Multimeter that can measure DC voltage across two nodes, DC current through a branch, and equivalent resistance across circuit points.
 
-**What It Built:**
-- Multi-mode multimeter logic (`V` for differential node voltage, `A` for branch/wire current, and `Ω` for passive equivalent resistance with independent voltage sources deactivated).
-- Real-time readout calculations backed by the circuit solver.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Added `src/dmm.js` and `src/dmm.test.js` with `DC V` (differential node voltage), `DC A` (branch/conductor current), and `Ω` (passive equivalent resistance with independent voltage sources deactivated), plus live LCD readouts and schematic probe overlays.
 
 ---
 
@@ -28,8 +31,10 @@ This document describes all the prompts used to build **Circuits Hub** from the 
 **Refined Prompt:**
 > Add a clear way to disconnect the Digital Multimeter probes and reset its active measurement state.
 
-**What It Built:**
-- A **Disconnect** action that detaches both Red (`+`) and Black (`−`) probes, clears selected branch clamps, removes probe overlays from the schematic, and resets the screen readout.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Added a **Disconnect** button (`#dmm-disconnect-btn`) and a disconnected branch option that clears `posPoint`, `negPoint`, and `branchId`, removes probes from the schematic, and resets the display.
 
 ---
 
@@ -37,8 +42,10 @@ This document describes all the prompts used to build **Circuits Hub** from the 
 **Refined Prompt:**
 > Add a **Stop** button next to **Run** so users can stop the active simulation, clear solved overlays and output tables, and inspect or edit the circuit without deleting any components.
 
-**What It Built:**
-- Top-bar **Stop** control (`#stop-btn`) that halts the active run state, hides solved overlays, and prompts the user to press **Run** again when ready.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Added `#stop-btn` in the top action bar to clear active solved overlays, output tables, and printed output while leaving all placed components intact.
 
 ---
 
@@ -46,9 +53,11 @@ This document describes all the prompts used to build **Circuits Hub** from the 
 **Refined Prompt:**
 > Expand the schematic grid to give more room for larger circuits, and add a **Saved Circuits** panel where users can name, save, update, reload, and delete their circuits locally.
 
-**What It Built:**
-- Expanded grid coordinate space and centered presets (`Series Example` and `Parallel Example`).
-- Browser `localStorage` persistence with **Save New**, **Update**, **Load**, and **Delete** controls plus unsaved-change tracking.
+**Status:** Worked  
+**Issues:** Solved node voltage badges initially needed collision spacing adjustments on the larger grid.  
+**Result:**
+- Expanded grid workspace with centered **Series Example** and **Parallel Example** presets.
+- Added `src/storage.js` (`localStorage` persistence) supporting **Save New**, **Update**, **Load**, and **Delete** with unsaved-change tracking.
 
 ---
 
@@ -56,8 +65,10 @@ This document describes all the prompts used to build **Circuits Hub** from the 
 **Refined Prompt:**
 > Rename the application title in the header bar to **Circuits Hub**.
 
-**What It Built:**
-- Updated the top-left header brand and document title to **Circuits Hub**.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Updated the top-left header brand link and `<title>` to **Circuits Hub**.
 
 ---
 
@@ -65,64 +76,239 @@ This document describes all the prompts used to build **Circuits Hub** from the 
 **Refined Prompt:**
 > Enhance the schematic editor with drag-and-drop component repositioning, angled wire routing, Undo/Redo history, hover popups showing component metrics and node voltages, and animated current-flow arrows along active wires and branches.
 
-**What It Built:**
-- Full Undo/Redo history stack (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`), Delete All, right-click deletion, drag-to-move components, angled wires, animated current flow chevrons, and floating hover tooltips for nodes and components.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Added 60-step Undo/Redo (`src/history.js`), Delete All, right-click deletion, drag-to-move repositioning, angled wires with KCL current-flow calculation, animated flow chevrons, and floating hover popups for nodes and components.
 
 ---
 
-## 8. Realistic Yellow Bench DMM with 3-Mode Rotary Dial & Live Drag Probes
+## 8. Live Yellow Bench DMM with 3-Mode Rotary Dial & Draggable Probes
 **Refined Prompt:**
-> Place a realistic yellow Digital Multimeter (styled after a handheld bench meter) in the right-hand panel whenever DMM is selected. Give it a rotatable 3-position dial switching between Resistance (`Ω`), Voltage (`V`), and Current (`A`), plus live Red (`+`) and Black (`−`) probes that the user can pick up and drag directly onto any node, wire, or component on the schematic with flexible probe lead wires staying connected to the meter. Automatically disconnect all probes and clear leads when the DMM panel is closed.
+> Make the Digital Multimeter live with a rotatable 3-position dial switching between Resistance (`Ω`), Voltage (`V`), and Current (`A`). Let users pick up and drag Red (`+`) and Black (`−`) probes directly onto the circuit like a real meter and display accurate live readings.
 
-**What It Built:**
-- Interactive yellow DMM faceplate with draggable/clickable 3-switch rotary dial (`Ω` / `V` / `A`), `HOLD` button, probe polarity swap (`⇄`), and individual probe sockets.
-- Drag-and-drop probe physics snapping onto circuit terminals/wires, curved Red and Black probe cables rendered dynamically on the SVG grid, persistent probe connections while active, and automatic probe disconnection on close.
+**Status:** Worked (refined to right panel in Prompt 10)  
+**Issues:** Initially requested on the left side; subsequently consolidated into a yellow bench DMM on the right side for cleaner layout.  
+**Result:**
+- Built the interactive yellow DMM faceplate with clickable/draggable 3-position rotary dial (`Ω` / `V` / `A`), `HOLD`, polarity swap (`⇄`), branch cycling (`BR`), clear (`CLR`), and drag-and-drop Red/Black probes with terminal snapping.
 
 ---
 
-## 9. Top-Aligned Infinite Schematic Grid & Viewport Controls
+## 9. Keep Probes and Probe Wires Connected on the Circuit
 **Refined Prompt:**
-> Keep the schematic grid cleanly positioned at the top center of the workspace and turn it into an infinite pan-and-zoom canvas. Add zoom in/out/reset and **Center** view controls, and resolve any `ResizeObserver` loop warnings.
+> Keep the attached probes and their connecting probe wires visible and linked between the circuit and the Digital Multimeter.
 
-**What It Built:**
-- Infinite SVG dot-grid pattern powered by dynamic `viewBox` camera math (cursor-anchored mouse-wheel zoom, drag-to-pan on empty canvas or Space+drag, zoom controls, and **Center** button).
-- RequestAnimationFrame-debounced `ResizeObserver` to eliminate resize loop notifications.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Rendered dynamic curved Red and Black probe cables between each attached probe pin on the SVG schematic and the right-hand meter panel.
 
 ---
 
-## 10. Smart Terminal Snapping for Component Side Connections
+## 10. Remove Legacy DMM Card & Show Yellow DMM on the Right Side
 **Refined Prompt:**
-> Fix wiring connection issues so that when the user clicks near the side or body of an existing component while placing wires or components, it reliably snaps to the component's nearest electrical terminal and starts the connection cleanly.
+> Remove the old `#right-dmm-card` section completely and display the yellow-screen Digital Multimeter with its probes in the right-hand panel.
 
-**What It Built:**
-- Distance-to-segment terminal snapping (`resolvePlacementPoint`) so clicking anywhere along a component's lead or side snaps cleanly to its closest electrical node.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Removed `#right-dmm-card` and consolidated the live yellow bench DMM and probe docks on the right panel.
 
 ---
 
-## 11. Light/Dark Theme Switch, 1-Second DMM Settling & Lower-Right Labels Toggle
+## 11. Disconnect Probes When DMM Is Closed
 **Refined Prompt:**
-> Add a Light/Dark theme switch and option buttons in the top-right corner of the header (saved across reloads). Make the Digital Multimeter show live readings only while the circuit is running, with a brief ~1-second realistic fluctuation/settling effect before locking onto the exact value. Remove the pointer coordinate readout from the top bar, and add a floating lower-right corner bar inside the schematic grid with a **Labels** button to show or hide component labels.
+> Automatically disconnect all probes and clear probe wires whenever the Digital Multimeter panel is closed.
 
-**What It Built:**
-- Top-right `Light / Dark` segmented switch persisted in `localStorage`.
-- Running-state gating and `1000 ms` settling animation (`---` when stopped, realistic fluctuation before settling to exact digits when energized).
-- Clean lower-right `.canvas-corner-bar` with the **Labels** toggle button (`#labels-toggle-btn`) to hide/show component ID and value boxes (`R1 100 Ω`, `V1 10 V`, `S1 ON/OFF`).
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Closing the DMM (`#dmm-close-btn` or toggling the DMM tool off) clears `posPoint`, `negPoint`, and `branchId`, resets held readings, and removes probe cables from the canvas.
 
 ---
 
-## 12. Interactive ON/OFF Circuit Switch & Clean Component Library Names
+## 12. Keep the Schematic Grid Positioned at the Top
 **Refined Prompt:**
-> Add an interactive **Switch** component using a classic SPST switch symbol so users can turn the circuit ON (closed) and OFF (open) directly on the grid or from the properties panel, updating current flow and DMM readings live. Also remove the `1 2 3 4 5 6` number badges next to component names in the **Components Library**.
+> Keep the schematic grid cleanly aligned at the top of the center workspace.
 
-**What It Built:**
-- Clean **Components Library** buttons displaying only icons and component names (`DC Source`, `Resistor`, `Wire`, `Switch`, `Ground`, `DMM`, `Delete`).
-- Clickable SPST **Switch** (`S1`, `ON`/`OFF` blade animation) with MNA support for open-circuit isolation (solving cleanly to `0 A` without false Ground-disconnection errors), plus DMM resistance (`0.00 Ω` when ON, `OL` when OFF) and current (`0.0000 A` when OFF) measurements.
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Aligned `.stage-column` and `.canvas-frame` at the top of the workspace cleanly.
 
 ---
 
-## 13. Clean Simulation Canvas with Hover-Only Node Voltages
+## 13. Make the Schematic Grid Infinite (Pan & Zoom)
 **Refined Prompt:**
-> Remove the static node voltage badges rendered directly over the schematic during simulation so the grid stays uncluttered, keeping node voltages visible in the floating popup when hovering the cursor over any node (as well as in the right-hand results panel).
+> Turn the schematic grid into an infinite pan-and-zoom canvas.
 
-**What It Built:**
-- Removed persistent `.node-tag-bg` / `.node-tag-text` badges from the active simulation overlay while preserving the cursor hover tooltip (`#node-hover-tooltip`) and the right-hand `Nodal Analysis Output` node table.
+**Status:** Worked (followed by `ResizeObserver` fix in Prompt 14)  
+**Issues:** Dynamic container resizing triggered a `ResizeObserver loop completed with undelivered notifications` runtime warning.  
+**Result:**
+- Added `src/viewport.js` and an infinite SVG `<pattern>` grid with cursor-anchored wheel zoom (`25%`–`300%`), drag-to-pan (empty canvas, `Space`+drag, or middle-mouse drag), and toolbar zoom + **Center** buttons.
+
+---
+
+## 14. Fix the `ResizeObserver` Runtime Error
+**Refined Prompt:**
+> Fix the error: `ResizeObserver loop completed with undelivered notifications.`
+
+**Status:** Fixed  
+**Issues:** `ResizeObserver` callback triggered layout updates synchronously during the resize pass.  
+**Result:**
+- Debounced resize re-renders with `requestAnimationFrame` and dimension-delta guards (`>= 0.5 px`), eliminating the warning cleanly.
+
+---
+
+## 15. Fix Wiring Connection Issue on Component Sides
+**Refined Prompt:**
+> Resolve the connection issue where clicking near the side of an existing component does not start wiring.
+
+**Status:** Fixed  
+**Issues:** Clicking along a component's body or lead missed the exact integer grid terminal node, so placement did not snap or start wiring reliably.  
+**Result:**
+- Implemented distance-to-segment snapping (`resolvePlacementPoint` in `src/viewport.js`) so clicking anywhere along a component's side/lead snaps to its closest electrical terminal (`resistor`, `voltage_source`, `switch`, `wire`, or `ground`). Verified by unit tests.
+
+---
+
+## 16. Light/Dark Theme Switch, Running-Gated 1s DMM Settling & Lower-Right Labels Toggle
+**Refined Prompt:**
+> Add a Light/Dark theme switch and option buttons in the top-right header corner (persisted across reloads). Make the Digital Multimeter show readings only while the circuit is running, fluctuating for about 1 second before locking onto the accurate value. Remove the pointer coordinate readout from the top bar, and add a lower-right floating bar inside the schematic grid with a **Labels** toggle that hides component labels.
+
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Added persisted top-right `Light / Dark` segmented switch (`circuits_hub_theme_v1`).
+- Gated DMM readouts on `isCircuitRunning()` (`---` when stopped) and added a `1000 ms` settling fluctuation animation before locking onto exact values.
+- Removed top `#cursor-coords` and added the lower-right `.canvas-corner-bar` with `#labels-toggle-btn`.
+
+---
+
+## 17. Interactive ON/OFF Circuit Switch & Remove `1 2 3 4 5 6` Badges
+**Refined Prompt:**
+> Add an interactive **Switch** component using a classic SPST switch symbol so users can turn the circuit ON (closed) and OFF (open) directly on the grid or from Component Properties, and remove the `1 2 3 4 5 6` number badges next to component names in the Components Library.
+
+**Status:** Worked  
+**Issues:** Open switches isolating `GND` could otherwise cause singular-matrix / missing-ground solver errors, and dragging a switch needed to move it without toggling ON/OFF.  
+**Result:**
+- Removed all `.tool-key` numeric badges from `#tool-grid`.
+- Added SPST `switch` (`S1`, clickable `ON`/`OFF` blade animation, `#insp-switch-btn` toggle in Properties, drag-vs-click separation in `finishComponentDrag`, and click-to-toggle even in DMM mode).
+- Updated `src/solver.js` with `1e-9 S` bleed conductance for switch-isolated islands so open loops solve cleanly to `0.0000 A` without false Ground errors.
+- Updated `src/dmm.js` so Resistance across a closed switch reads `0.00 Ω`, across an open switch reads `OL`, and Current across an open switch reads `0.0000 A`. Verified via unit tests and Playwright E2E checks.
+
+---
+
+## 18. Remove Static Node Voltage Badges From Simulation Grid
+**Refined Prompt:**
+> Remove the node voltage badges appearing directly on the circuit during simulation so node voltages only appear in the floating hover popup when the cursor is over a node (and in the right-hand results panel).
+
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Removed persistent `.node-tag-bg` / `.node-tag-text` overlays from `renderSolvedOverlays` in `src/renderer.js` while keeping `#node-hover-tooltip` and the right-hand `Node Voltages` table intact. Verified 0 static badges rendered and hover tooltip visible in Playwright.
+
+---
+
+## 19. Create `PROMPTS.md` Documenting All Build Prompts
+**Refined Prompt:**
+> Create a markdown file describing all the prompts used to build this website from the start, rewriting them clearly.
+
+**Status:** Worked  
+**Issues:** An earlier `PROMPTS_AND_RESULTS.md` file was deleted externally.  
+**Result:**
+- Created `PROMPTS.md` summarizing the chronological build prompts.
+
+---
+
+## 20. Create `README.md` for GitHub
+**Refined Prompt:**
+> Create a file documenting all features and functions of the circuit simulator completely for GitHub.
+
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Created `README.md` detailing features, MNA solver capabilities, DMM operation, project architecture, keyboard shortcuts, and setup/build/test commands.
+
+---
+
+## 21. Change `/src/main.js` and `/src/styles.css` to Relative `./` Paths
+**Refined Prompt:**
+> Change `/src/main.js` and `/src/styles.css` to `./src/main.js` and `./src/styles.css` in `index.html` so links work on GitHub Pages.
+
+**Status:** Worked (needed follow-up for direct `file://` opening)  
+**Issues:** Relative paths solve GitHub Pages subpath loading, **but do not let double-clicking `index.html` work alone**, because browsers block `<script type="module">` over `file://` due to CORS policy.  
+**Result:**
+- Updated both links to `./src/styles.css` and `./src/main.js` in `index.html`; followed up with standalone bundling in Prompt 22.
+
+---
+
+## 22. Make Double-Clicking `index.html` Load the Full Website
+**Refined Prompt:**
+> Make the full website load and work identically when opening `index.html` directly without a server.
+
+**Status:** Fixed in follow-up (Prompt 23)  
+**Issues:**
+1. Initial standalone bundle still crashed before drawing the SVG canvas in strict `file://` browser contexts where accessing `window.localStorage` throws `SecurityError`.
+2. Automated headless Chromium verification in this workspace blocks direct `file://` URLs.  
+**Result:**
+- Bundled `src/main.js` into a classic IIFE script `./app.js` using `esbuild` (configured in `vite.config.ts` to auto-rebuild and copy into `dist/app.js`).
+- Set Vite `base: './'`, stripped `crossorigin` attributes from built stylesheet links in `dist/index.html`, and changed the brand logo link from `/` to `./index.html`.
+
+---
+
+## 23. Fix Canvas Not Loading When Opening `index.html`
+**Refined Prompt:**
+> Fix the issue where the schematic canvas does not load when opening `index.html`.
+
+**Status:** Fixed (with one practical requirement)  
+**Issues:**
+- `src/storage.js` accessed `window.localStorage` outside any `try/catch`, throwing `SecurityError` at startup before `updateUI()` ran, leaving `#circuit-svg` completely empty (`0` components).
+- Opening `index.html` **by itself** without `app.js` and `src/` in the same directory will also leave the canvas blank.  
+**Result:**
+- Wrapped `window.localStorage` access and `setItem` calls in `try/catch` with an in-memory fallback (`src/storage.js`) and added a unit test covering throwing storage.
+- Reinforced `.canvas-viewport` (`flex: 1 1 auto; min-height: 380px`) in `src/styles.css` and removed `defer` from the bottom-of-body `<script src="./app.js"></script>` in `index.html`.
+- Rebuilt `app.js` and `dist/`. Verified 25/25 unit tests pass, `tsc --noEmit` & `vite build` succeed, and testing against a plain Python static HTTP server with `window.localStorage` forced to throw `SecurityError` rendered all 7 components and solved `50.00 mA` with 0 console errors.
+
+---
+
+## 24. Update Series Example to 12 V With Two 1 kΩ Resistors (6 mA Check)
+**Refined Prompt:**
+> Update the **Series Example** (and default starter circuit) to use a **12 V** DC voltage source with two **1 kΩ (`1000 Ω`)** resistors for a quick one-click **6.00 mA** verification.
+
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Updated `createStarterCircuit()` in `src/solver.js` to `V1 = 12 V`, `R1 = 1000 Ω`, and `R2 = 1000 Ω` (plus updated hidden hover popover placeholders in `index.html` and starter assertions in `src/solver.test.js`, `src/dmm.test.js`, and `src/storage.test.js`).
+- Verified 25/25 unit tests, `compile_applet`, `lint_applet`, and headless Chromium clicking **Series Example** → **Run**: `GND = 0.000 V`, `N1 = 12.000 V`, `N2 = 6.000 V`, `R1 = 6.000 V`, `R2 = 6.000 V`, and **6.00 mA** across every branch with 0 console errors.
+
+---
+
+## 25. Add DC Current Source Component
+**Refined Prompt:**
+> Add a **Current Source** option to the Components Library so users can build circuits with independent DC current sources alongside voltage sources.
+
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Added the **Current Source** tool (`I1`, `I2`, …) right below **DC Source** in `index.html` with a matching circle-and-arrow schematic icon and SVG symbol (`renderCurrentSource` in `src/renderer.js`, styled for both Light and Dark themes in `src/styles.css`).
+- Added independent DC current source MNA RHS stamping (`+I` at arrow head, `−I` at arrow tail), branch reporting (`A`, `V`, `W`), open-circuit/conflicting-source singular matrix messaging, valid shorted ideal current source handling, and component hover inspection in `src/solver.js`.
+- Added default `0.01 A` (`10.00 mA`) placement, **Current (A)** editor, **Flip Direction (→)** button, and DMM branch/probe support (`src/dmm.js` treats current sources as open circuits in **Ω** mode and selectable/probable branches in **A** mode).
+- Updated `src/viewport.js` terminal snapping for current sources and added comprehensive tests in `src/solver.test.js` and `src/dmm.test.js`.
+- Verified **28/28** unit tests, `compile_applet` (rebuilt `app.js` and `dist/`), `lint_applet`, and browser verification in both Light and Dark modes (placing `I1`, solving `10.00 mA` into `2 kΩ` → `N1 = 20.000 V`, `N2 = 10.000 V`, flipping direction → `N1 = -20.000 V`, checking DMM dropdown `I1 (10.00 mA)`) with 0 console errors.
+
+---
+
+## 26. Update `PROMPTS.md` and `README.md`
+**Refined Prompt:**
+> Update both `PROMPTS.md` and `README.md` with the latest features, Series Example values, Current Source tool, and prompt history.
+
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Updated `PROMPTS.md` and `README.md` so all feature descriptions, controls, and prompt logs match the current state of **Circuits Hub**.
+
+---
+
+## Known Notes & Caveats
+- **Local `file://` usage:** Keep `app.js` and the `src/` folder right next to `index.html` (or open `dist/index.html` alongside `dist/app.js` and `dist/assets/`).
+- **Storage on strict `file://`:** If a browser blocks `localStorage` for `file://` files, saving/updating circuits still works during the current session in memory, but persists across reloads only on HTTP/HTTPS (GitHub Pages or `npm run dev`).

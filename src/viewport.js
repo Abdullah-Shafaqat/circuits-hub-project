@@ -188,6 +188,7 @@ export function resolvePlacementPoint({
     if (
       c.type === 'resistor' ||
       c.type === 'voltage_source' ||
+      c.type === 'current_source' ||
       c.type === 'switch' ||
       c.type === 'wire'
     ) {

@@ -64,6 +64,8 @@ const TOOL_HINTS = {
   select: 'Click any component on the grid to select, drag, or click a Switch to toggle ON/OFF.',
   voltage_source:
     'Click start (−) node, then any end (+) node to place a DC voltage source.',
+  current_source:
+    'Click start (tail) node, then any end (arrow) node to place a DC current source.',
   resistor:
     'Click start node, then any end node to place a resistor.',
   wire: 'Click start node, then any end node to attach a wire at any angle.',
@@ -591,7 +593,10 @@ function removeComponent(id) {
   }
   if (state.dmm.branchId === id) {
     const nextBranch = state.components.find(
-      (c) => c.type === 'resistor' || c.type === 'voltage_source'
+      (c) =>
+        c.type === 'resistor' ||
+        c.type === 'voltage_source' ||
+        c.type === 'current_source'
     );
     state.dmm.branchId = nextBranch ? nextBranch.id : null;
   }
@@ -620,6 +625,14 @@ function placeTwoTerminal(type, from, to) {
       from: { ...from },
       to: { ...to },
       value: 10,
+    };
+  } else if (type === 'current_source') {
+    comp = {
+      id: nextComponentId('I'),
+      type,
+      from: { ...from },
+      to: { ...to },
+      value: 0.01,
     };
   } else if (type === 'resistor') {
     comp = {
@@ -757,6 +770,7 @@ function updateInspector() {
 
   const typeNames = {
     voltage_source: 'DC Voltage Source',
+    current_source: 'DC Current Source',
     resistor: 'Resistor',
     wire: 'Wire',
     switch: 'Switch (SPST)',
@@ -771,6 +785,8 @@ function updateInspector() {
     inspCoords.textContent = `Placed at (${comp.at.x}, ${comp.at.y}) · Instrument`;
   } else if (comp.type === 'voltage_source') {
     inspCoords.textContent = `−(${comp.from.x}, ${comp.from.y}) → +(${comp.to.x}, ${comp.to.y})`;
+  } else if (comp.type === 'current_source') {
+    inspCoords.textContent = `(${comp.from.x}, ${comp.from.y}) → (${comp.to.x}, ${comp.to.y}) · Arrow`;
   } else if (comp.type === 'switch') {
     const stateTxt = comp.closed !== false ? 'ON (Closed)' : 'OFF (Open)';
     inspCoords.textContent = `(${comp.from.x}, ${comp.from.y}) → (${comp.to.x}, ${comp.to.y}) · ${stateTxt}`;
@@ -778,16 +794,30 @@ function updateInspector() {
     inspCoords.textContent = `(${comp.from.x}, ${comp.from.y}) → (${comp.to.x}, ${comp.to.y})`;
   }
 
-  if (comp.type === 'voltage_source' || comp.type === 'resistor') {
+  if (
+    comp.type === 'voltage_source' ||
+    comp.type === 'current_source' ||
+    comp.type === 'resistor'
+  ) {
     inspValueGroup.hidden = false;
-    const isSource = comp.type === 'voltage_source';
-    inspValueLabel.textContent = isSource ? 'Voltage (V)' : 'Resistance (Ω)';
-    inspUnit.textContent = isSource ? 'V' : 'Ω';
-    inspValueInput.min = isSource ? '' : '0.001';
+    const isVoltage = comp.type === 'voltage_source';
+    const isCurrent = comp.type === 'current_source';
+    inspValueLabel.textContent = isVoltage
+      ? 'Voltage (V)'
+      : isCurrent
+        ? 'Current (A)'
+        : 'Resistance (Ω)';
+    inspUnit.textContent = isVoltage ? 'V' : isCurrent ? 'A' : 'Ω';
+    inspValueInput.min = isVoltage || isCurrent ? '' : '0.001';
     if (document.activeElement !== inspValueInput) {
       inspValueInput.value = String(comp.value);
     }
-    inspFlipBtn.hidden = !isSource;
+    inspFlipBtn.hidden = !(isVoltage || isCurrent);
+    if (isCurrent) {
+      inspFlipBtn.textContent = 'Flip Direction (→)';
+    } else if (isVoltage) {
+      inspFlipBtn.textContent = 'Flip Polarity (+/−)';
+    }
   } else {
     inspValueGroup.hidden = true;
     inspFlipBtn.hidden = true;
@@ -818,7 +848,10 @@ function createNodeBadge(nodeId) {
 function updateResultsPanel() {
   const res = state.solveResult;
   const activeBranchCount = state.components.filter(
-    (c) => c.type === 'resistor' || c.type === 'voltage_source'
+    (c) =>
+      c.type === 'resistor' ||
+      c.type === 'voltage_source' ||
+      c.type === 'current_source'
   ).length;
   stopBtn.disabled = !res;
 
@@ -1164,7 +1197,10 @@ function updateDmmPanel() {
   dmmBranchControls.hidden = !isBranchMode;
 
   const branches = state.components.filter(
-    (c) => c.type === 'resistor' || c.type === 'voltage_source'
+    (c) =>
+      c.type === 'resistor' ||
+      c.type === 'voltage_source' ||
+      c.type === 'current_source'
   );
   dmmBranchBtn.disabled = branches.length === 0;
   dmmBranchSelect.innerHTML = '';
@@ -1188,8 +1224,11 @@ function updateDmmPanel() {
     for (const b of branches) {
       const opt = document.createElement('option');
       opt.value = b.id;
-      const unit = b.type === 'voltage_source' ? 'V' : 'Ω';
-      opt.textContent = `${b.id} (${b.value} ${unit})`;
+      const valText =
+        b.type === 'current_source'
+          ? formatCurrent(b.value)
+          : `${b.value} ${b.type === 'voltage_source' ? 'V' : 'Ω'}`;
+      opt.textContent = `${b.id} (${valText})`;
       if (b.id === effectiveDmm.branchId) opt.selected = true;
       dmmBranchSelect.appendChild(opt);
     }
@@ -1553,7 +1592,12 @@ inspectorForm.addEventListener('submit', (e) => {
 
 inspFlipBtn.addEventListener('click', () => {
   const comp = state.components.find((c) => c.id === state.selectedId);
-  if (!comp || comp.type !== 'voltage_source') return;
+  if (
+    !comp ||
+    (comp.type !== 'voltage_source' && comp.type !== 'current_source')
+  ) {
+    return;
+  }
   const oldFrom = comp.from;
   comp.from = comp.to;
   comp.to = oldFrom;
@@ -1689,7 +1733,10 @@ dmmSwapBtn.addEventListener('click', () => {
 
 dmmBranchBtn.addEventListener('click', () => {
   const branches = state.components.filter(
-    (c) => c.type === 'resistor' || c.type === 'voltage_source'
+    (c) =>
+      c.type === 'resistor' ||
+      c.type === 'voltage_source' ||
+      c.type === 'current_source'
   );
   if (branches.length === 0) return;
   if (state.dmm.mode !== 'current') {
@@ -1917,7 +1964,9 @@ function resolveProbeTargetAtClient(clientX, clientY) {
   if (
     state.dmm.mode === 'current' &&
     hoveredComp &&
-    (hoveredComp.type === 'resistor' || hoveredComp.type === 'voltage_source') &&
+    (hoveredComp.type === 'resistor' ||
+      hoveredComp.type === 'voltage_source' ||
+      hoveredComp.type === 'current_source') &&
     bestConnectedDist > 12 / zoomFactor
   ) {
     return {
@@ -2332,6 +2381,7 @@ let spacePressed = false;
 
 const PLACEMENT_TOOLS = new Set([
   'voltage_source',
+  'current_source',
   'resistor',
   'wire',
   'switch',
@@ -2668,7 +2718,12 @@ svg.addEventListener('pointerdown', (e) => {
   if (state.activeTool === 'probe_branch') {
     if (compGroup) {
       const comp = state.components.find((c) => c.id === compGroup.dataset.compId);
-      if (comp && (comp.type === 'resistor' || comp.type === 'voltage_source')) {
+      if (
+        comp &&
+        (comp.type === 'resistor' ||
+          comp.type === 'voltage_source' ||
+          comp.type === 'current_source')
+      ) {
         state.dmm.branchId = comp.id;
         state.activeTool = 'dmm';
         markModified();
@@ -2729,7 +2784,7 @@ svg.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  // Two-terminal placement (voltage_source, resistor, wire) at any angle anywhere on the infinite grid
+  // Two-terminal placement (voltage_source, current_source, resistor, switch, wire) at any angle anywhere on the infinite grid
   pointerDownNode = node;
   if (!state.pendingStart) {
     state.pendingStart = node;

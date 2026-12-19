@@ -1,14 +1,56 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import esbuild from 'esbuild';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function buildStandaloneBundle() {
+  const entry = path.resolve(__dirname, 'src/main.js');
+  const outfile = path.resolve(__dirname, 'app.js');
+  if (!fs.existsSync(entry)) return;
+  esbuild.buildSync({
+    entryPoints: [entry],
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    target: ['es2020'],
+    outfile,
+  });
+}
+
 export default defineConfig(() => {
   return {
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'build-standalone-app-bundle',
+        buildStart(): void {
+          buildStandaloneBundle();
+        },
+        transformIndexHtml: {
+          order: 'post',
+          handler(html: string): string {
+            return html.replace(
+              /(<link\b[^>]*rel="stylesheet"[^>]*?)\s+crossorigin(?:="[^"]*")?/gi,
+              '$1'
+            );
+          },
+        },
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          buildStandaloneBundle();
+          const distDir = path.resolve(__dirname, 'dist');
+          const appJs = path.resolve(__dirname, 'app.js');
+          if (fs.existsSync(distDir) && fs.existsSync(appJs)) {
+            fs.copyFileSync(appJs, path.resolve(distDir, 'app.js'));
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
