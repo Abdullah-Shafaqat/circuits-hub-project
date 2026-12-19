@@ -1,4 +1,5 @@
 # Circuits Hub
+website address:https://abdullah-shafaqat.github.io./circuits-hub-project/
 
 **Circuits Hub** is an interactive browser-based DC circuit workbench featuring an infinite pan-and-zoom schematic editor, a **Modified Nodal Analysis (MNA)** circuit solver, animated current-flow visualization, and a live **Digital Multimeter (DMM)** with a rotatable 3-mode dial and draggable test probes.
 
