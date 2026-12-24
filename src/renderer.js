@@ -1,4 +1,7 @@
 import {
+  CURRENT_DOT_SPACING,
+  computeCurrentDotDuration,
+  computeCurrentDotSpeed,
   formatCurrent,
   getSegmentPoints,
   pointKey,
@@ -838,8 +841,17 @@ function renderGround(comp, isSelected) {
     })
   );
 
+  const rot = ((comp.rotation || 0) % 360 + 360) % 360;
+  const symbolGroup =
+    rot === 0
+      ? g
+      : el('g', { transform: `rotate(${rot} ${p.x} ${p.y})` });
+  if (symbolGroup !== g) {
+    g.appendChild(symbolGroup);
+  }
+
   // Vertical stem + 3 horizontal earth bars
-  g.appendChild(
+  symbolGroup.appendChild(
     el('line', {
       x1: p.x,
       y1: p.y,
@@ -848,7 +860,7 @@ function renderGround(comp, isSelected) {
       class: 'comp-ground-stroke',
     })
   );
-  g.appendChild(
+  symbolGroup.appendChild(
     el('line', {
       x1: p.x - 13,
       y1: p.y + 14,
@@ -857,7 +869,7 @@ function renderGround(comp, isSelected) {
       class: 'comp-ground-stroke',
     })
   );
-  g.appendChild(
+  symbolGroup.appendChild(
     el('line', {
       x1: p.x - 8,
       y1: p.y + 20,
@@ -866,7 +878,7 @@ function renderGround(comp, isSelected) {
       class: 'comp-ground-stroke',
     })
   );
-  g.appendChild(
+  symbolGroup.appendChild(
     el('line', {
       x1: p.x - 3,
       y1: p.y + 26,
@@ -986,16 +998,57 @@ function renderDmmDevice(comp, isSelected, measurement, vb) {
 function renderSolvedOverlays(solveResult, components, showCurrentFlow = true) {
   const overlay = el('g', { class: 'solved-overlay' });
 
-  const maxCurrent = solveResult.branches.reduce(
-    (max, b) => (b.current > max ? b.current : max),
-    0
-  );
-  const flowDur = (amps) => {
-    const ratio = maxCurrent > 0 ? Math.min(1, Math.max(0.18, amps / maxCurrent)) : 1;
-    return `${(1.35 - 0.8 * Math.sqrt(ratio)).toFixed(2)}s`;
+  const appendCurrentDots = (x1, y1, x2, y2, amps, opts = {}) => {
+    const dur = computeCurrentDotDuration(amps, CURRENT_DOT_SPACING);
+    const speed = computeCurrentDotSpeed(amps);
+    if (dur <= 0 || speed <= 0) return;
+
+    const { isResistor = false, phaseDistPx = 0, branchId = null } = opts;
+    const modPhase =
+      phaseDistPx > 0
+        ? (CURRENT_DOT_SPACING - (phaseDistPx % CURRENT_DOT_SPACING)) %
+          CURRENT_DOT_SPACING
+        : 0;
+    const delaySec = modPhase > 0 ? -(modPhase / speed) : 0;
+    const styleVal = `--dot-dur: ${dur.toFixed(4)}s; --dot-delay: ${delaySec.toFixed(4)}s`;
+    const suffix = isResistor ? ' is-resistor' : '';
+
+    overlay.appendChild(
+      el('line', {
+        x1,
+        y1,
+        x2,
+        y2,
+        class: `current-flow-track${suffix}`,
+      })
+    );
+    overlay.appendChild(
+      el('line', {
+        x1,
+        y1,
+        x2,
+        y2,
+        class: `current-flow-dot-ring${suffix}`,
+        style: styleVal,
+      })
+    );
+    overlay.appendChild(
+      el('line', {
+        x1,
+        y1,
+        x2,
+        y2,
+        class: `current-flow-dot${suffix}`,
+        style: styleVal,
+        'data-current-amps': Math.abs(amps).toExponential(6),
+        'data-dot-speed': speed.toFixed(2),
+        'data-dot-dur': dur.toFixed(4),
+        'data-branch-id': branchId || undefined,
+      })
+    );
   };
 
-  // 0. Animated current flow streams & wire directional chevrons along closed loops
+  // 0. Animated current flow dots & wire directional chevrons along closed loops
   if (showCurrentFlow && Array.isArray(solveResult.wireFlows)) {
     const groundPts = components
       .filter((c) => c.type === 'ground')
@@ -1013,16 +1066,7 @@ function renderSolvedOverlays(solveResult, components, showCurrentFlow = true) {
       const nx = -uy;
       const ny = ux;
 
-      overlay.appendChild(
-        el('line', {
-          x1: fromPx.x,
-          y1: fromPx.y,
-          x2: toPxPt.x,
-          y2: toPxPt.y,
-          class: 'current-flow-stream',
-          style: `--flow-dur: ${flowDur(wf.current)}`,
-        })
-      );
+      appendCurrentDots(fromPx.x, fromPx.y, toPxPt.x, toPxPt.y, wf.current);
 
       // Add directional chevrons along wire segments >= 1.5 cells, avoiding ground stems
       if (len >= 48) {
@@ -1053,7 +1097,7 @@ function renderSolvedOverlays(solveResult, components, showCurrentFlow = true) {
     }
   }
 
-  // 1. Branch current streams, arrows & magnitudes
+  // 1. Branch current dots, arrows & magnitudes
   for (const b of solveResult.branches) {
     if (b.current < 1e-9) continue;
     const fromPx = toPx(b.directionFromPoint);
@@ -1073,37 +1117,19 @@ function renderSolvedOverlays(solveResult, components, showCurrentFlow = true) {
         const midY = (fromPx.y + toPxPt.y) / 2;
         const rimA = { x: midX - ux * radius, y: midY - uy * radius };
         const rimB = { x: midX + ux * radius, y: midY + uy * radius };
-        overlay.appendChild(
-          el('line', {
-            x1: fromPx.x,
-            y1: fromPx.y,
-            x2: rimA.x,
-            y2: rimA.y,
-            class: 'current-flow-stream',
-            style: `--flow-dur: ${flowDur(b.current)}`,
-          })
-        );
-        overlay.appendChild(
-          el('line', {
-            x1: rimB.x,
-            y1: rimB.y,
-            x2: toPxPt.x,
-            y2: toPxPt.y,
-            class: 'current-flow-stream',
-            style: `--flow-dur: ${flowDur(b.current)}`,
-          })
-        );
+        const rimBDist = Math.hypot(rimB.x - fromPx.x, rimB.y - fromPx.y);
+        appendCurrentDots(fromPx.x, fromPx.y, rimA.x, rimA.y, b.current, {
+          branchId: b.id,
+        });
+        appendCurrentDots(rimB.x, rimB.y, toPxPt.x, toPxPt.y, b.current, {
+          phaseDistPx: rimBDist,
+          branchId: b.id,
+        });
       } else {
-        overlay.appendChild(
-          el('line', {
-            x1: fromPx.x,
-            y1: fromPx.y,
-            x2: toPxPt.x,
-            y2: toPxPt.y,
-            class: 'current-flow-stream is-resistor',
-            style: `--flow-dur: ${flowDur(b.current)}`,
-          })
-        );
+        appendCurrentDots(fromPx.x, fromPx.y, toPxPt.x, toPxPt.y, b.current, {
+          isResistor: b.type === 'resistor',
+          branchId: b.id,
+        });
       }
     }
 
@@ -1340,34 +1366,49 @@ function renderDmmOverlay(dmm, components, probeDragPreview = null, vb = null) {
   return overlay;
 }
 
-export function renderSchematic(svg, state) {
-  const vb = state.viewBox || { x: 0, y: 0, width: SVG_WIDTH, height: SVG_HEIGHT };
-  svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.width} ${vb.height}`);
-  svg.innerHTML = '';
-  const {
-    components,
-    selectedId,
-    pendingStart,
-    hoverNode,
-    activeTool,
-    solveResult,
-    showCurrentFlow,
-    showLabels = true,
-    dmm,
-    dmmVisible,
-    dmmMeasurement,
-    probeDragPreview,
-    isPanning,
-  } = state;
+const svgLayerCache = new WeakMap();
 
-  // Update SVG mode class
-  svg.classList.remove('mode-select', 'mode-delete', 'mode-probe-branch', 'is-panning');
-  if (activeTool === 'select') svg.classList.add('mode-select');
-  if (activeTool === 'delete') svg.classList.add('mode-delete');
-  if (activeTool === 'probe_branch') svg.classList.add('mode-probe-branch');
-  if (isPanning) svg.classList.add('is-panning');
+export function buildSolvedOverlayKey(solveResult, components, showCurrentFlow = true) {
+  if (!solveResult || !solveResult.ok) return 'none';
+  const groundSig = (components || [])
+    .filter((c) => c.type === 'ground')
+    .map((c) => `${c.at.x},${c.at.y}`)
+    .join(';');
+  const flowFlag = showCurrentFlow ? '1' : '0';
+  const branchSig = (solveResult.branches || [])
+    .map(
+      (b) =>
+        `${b.id}:${b.type}:${b.current.toExponential(6)}:${b.directionFromPoint.x},${b.directionFromPoint.y}>${b.directionToPoint.x},${b.directionToPoint.y}`
+    )
+    .join('|');
+  const wireSig =
+    showCurrentFlow && Array.isArray(solveResult.wireFlows)
+      ? solveResult.wireFlows
+          .map(
+            (w) =>
+              `${w.current.toExponential(6)}:${w.directionFromPoint.x},${w.directionFromPoint.y}>${w.directionToPoint.x},${w.directionToPoint.y}`
+          )
+          .join('|')
+      : '';
+  return `${flowFlag}#${groundSig}#${branchSig}#${wireSig}`;
+}
 
-  // 1. Infinite seamless dot & alignment grid via userSpaceOnUse <pattern>
+function ensurePersistentLayers(svg) {
+  let cached = svgLayerCache.get(svg);
+  if (
+    cached &&
+    cached.defs.parentNode === svg &&
+    cached.gridLayer.parentNode === svg &&
+    cached.compLayer.parentNode === svg &&
+    cached.ghostLayer.parentNode === svg &&
+    cached.solvedLayer.parentNode === svg &&
+    cached.dmmLayer.parentNode === svg &&
+    cached.nodesLayer.parentNode === svg
+  ) {
+    return cached;
+  }
+
+  svg.replaceChildren();
   const defs = el('defs');
   const halfCell = CELL / 2;
   const pattern = el('pattern', {
@@ -1405,61 +1446,119 @@ export function renderSchematic(svg, state) {
     })
   );
   defs.appendChild(pattern);
+
+  const gridLayer = el('g', { class: 'grid-layer' });
+  const compLayer = el('g', { class: 'components-layer' });
+  const ghostLayer = el('g', { class: 'ghost-layer', 'pointer-events': 'none' });
+  const solvedLayer = el('g', { class: 'solved-overlay' });
+  const dmmLayer = el('g', { class: 'dmm-overlay' });
+  const nodesLayer = el('g', { class: 'nodes-layer', 'pointer-events': 'none' });
+
   svg.appendChild(defs);
+  svg.appendChild(gridLayer);
+  svg.appendChild(compLayer);
+  svg.appendChild(ghostLayer);
+  svg.appendChild(solvedLayer);
+  svg.appendChild(dmmLayer);
+  svg.appendChild(nodesLayer);
 
-  const gridGroup = el('g', { class: 'grid-layer' });
-  gridGroup.appendChild(
-    el('rect', {
-      x: vb.x - CELL,
-      y: vb.y - CELL,
-      width: vb.width + CELL * 2,
-      height: vb.height + CELL * 2,
-      fill: 'url(#infinite-grid-pattern)',
-    })
-  );
+  cached = {
+    defs,
+    gridLayer,
+    compLayer,
+    ghostLayer,
+    solvedLayer,
+    dmmLayer,
+    nodesLayer,
+    gridKey: null,
+    solvedKey: null,
+  };
+  svgLayerCache.set(svg, cached);
+  return cached;
+}
 
-  // Subtle origin (0,0) spatial anchor
-  const originPx = toPx({ x: 0, y: 0 });
-  if (
-    originPx.x >= vb.x - 40 &&
-    originPx.x <= vb.x + vb.width + 40 &&
-    originPx.y >= vb.y - 40 &&
-    originPx.y <= vb.y + vb.height + 40
-  ) {
-    gridGroup.appendChild(
-      el('line', {
-        x1: originPx.x - 10,
-        y1: originPx.y,
-        x2: originPx.x + 10,
-        y2: originPx.y,
-        class: 'origin-crosshair',
-      })
-    );
-    gridGroup.appendChild(
-      el('line', {
-        x1: originPx.x,
-        y1: originPx.y - 10,
-        x2: originPx.x,
-        y2: originPx.y + 10,
-        class: 'origin-crosshair',
-      })
-    );
-    gridGroup.appendChild(
-      el(
-        'text',
-        {
-          x: originPx.x + 6,
-          y: originPx.y - 5,
-          class: 'origin-label',
-        },
-        '0,0'
-      )
-    );
+export function renderSchematic(svg, state) {
+  const vb = state.viewBox || { x: 0, y: 0, width: SVG_WIDTH, height: SVG_HEIGHT };
+  svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.width} ${vb.height}`);
+
+  const {
+    components,
+    selectedId,
+    pendingStart,
+    hoverNode,
+    activeTool,
+    solveResult,
+    showCurrentFlow,
+    showLabels = true,
+    dmm,
+    dmmVisible,
+    dmmMeasurement,
+    probeDragPreview,
+    isPanning,
+  } = state;
+
+  // Update SVG mode class
+  svg.classList.remove('mode-select', 'mode-delete', 'mode-probe-branch', 'is-panning');
+  if (activeTool === 'select') svg.classList.add('mode-select');
+  if (activeTool === 'delete') svg.classList.add('mode-delete');
+  if (activeTool === 'probe_branch') svg.classList.add('mode-probe-branch');
+  if (isPanning) svg.classList.add('is-panning');
+
+  const layers = ensurePersistentLayers(svg);
+
+  // 1. Infinite seamless dot & alignment grid (only rebuild when viewBox changes)
+  const gridKey = `${vb.x},${vb.y},${vb.width},${vb.height}`;
+  if (layers.gridKey !== gridKey) {
+    layers.gridKey = gridKey;
+    const gridNodes = [
+      el('rect', {
+        x: vb.x - CELL,
+        y: vb.y - CELL,
+        width: vb.width + CELL * 2,
+        height: vb.height + CELL * 2,
+        fill: 'url(#infinite-grid-pattern)',
+      }),
+    ];
+
+    // Subtle origin (0,0) spatial anchor
+    const originPx = toPx({ x: 0, y: 0 });
+    if (
+      originPx.x >= vb.x - 40 &&
+      originPx.x <= vb.x + vb.width + 40 &&
+      originPx.y >= vb.y - 40 &&
+      originPx.y <= vb.y + vb.height + 40
+    ) {
+      gridNodes.push(
+        el('line', {
+          x1: originPx.x - 10,
+          y1: originPx.y,
+          x2: originPx.x + 10,
+          y2: originPx.y,
+          class: 'origin-crosshair',
+        }),
+        el('line', {
+          x1: originPx.x,
+          y1: originPx.y - 10,
+          x2: originPx.x,
+          y2: originPx.y + 10,
+          class: 'origin-crosshair',
+        }),
+        el(
+          'text',
+          {
+            x: originPx.x + 6,
+            y: originPx.y - 5,
+            class: 'origin-label',
+          },
+          '0,0'
+        )
+      );
+    }
+    layers.gridLayer.replaceChildren(...gridNodes);
   }
-  svg.appendChild(gridGroup);
 
   // 2. Components layer (wires first, then sources/resistors, then grounds)
-  const compLayer = el('g', { class: 'components-layer' });
+  const compNodes = [];
   const wires = components.filter((c) => c.type === 'wire');
   const active = components.filter(
     (c) =>
@@ -1471,23 +1570,23 @@ export function renderSchematic(svg, state) {
   const grounds = components.filter((c) => c.type === 'ground');
   const dmmDevices = components.filter((c) => c.type === 'dmm');
 
-  for (const w of wires) compLayer.appendChild(renderWire(w, w.id === selectedId));
+  for (const w of wires) compNodes.push(renderWire(w, w.id === selectedId));
   for (const c of active) {
     if (c.type === 'resistor') {
-      compLayer.appendChild(renderResistor(c, c.id === selectedId, showLabels !== false));
+      compNodes.push(renderResistor(c, c.id === selectedId, showLabels !== false));
     } else if (c.type === 'switch') {
-      compLayer.appendChild(renderSwitch(c, c.id === selectedId, showLabels !== false));
+      compNodes.push(renderSwitch(c, c.id === selectedId, showLabels !== false));
     } else if (c.type === 'current_source') {
-      compLayer.appendChild(renderCurrentSource(c, c.id === selectedId, showLabels !== false));
+      compNodes.push(renderCurrentSource(c, c.id === selectedId, showLabels !== false));
     } else {
-      compLayer.appendChild(renderVoltageSource(c, c.id === selectedId, showLabels !== false));
+      compNodes.push(renderVoltageSource(c, c.id === selectedId, showLabels !== false));
     }
   }
   for (const gComp of grounds) {
-    compLayer.appendChild(renderGround(gComp, gComp.id === selectedId));
+    compNodes.push(renderGround(gComp, gComp.id === selectedId));
   }
   for (const dmmComp of dmmDevices) {
-    compLayer.appendChild(
+    compNodes.push(
       renderDmmDevice(dmmComp, dmmComp.id === selectedId, dmmMeasurement, vb)
     );
   }
@@ -1496,7 +1595,7 @@ export function renderSchematic(svg, state) {
   const junctions = computeJunctionPoints(components);
   for (const j of junctions) {
     const p = toPx(j);
-    compLayer.appendChild(
+    compNodes.push(
       el('circle', {
         cx: p.x,
         cy: p.y,
@@ -1505,13 +1604,13 @@ export function renderSchematic(svg, state) {
       })
     );
   }
-  svg.appendChild(compLayer);
+  layers.compLayer.replaceChildren(...compNodes);
 
   // 3. Placement preview ghost line (supports any angle)
   if (pendingStart && hoverNode && !pointsEqual(pendingStart, hoverNode)) {
     const p1 = toPx(pendingStart);
     const p2 = toPx(hoverNode);
-    svg.appendChild(
+    layers.ghostLayer.replaceChildren(
       el('line', {
         x1: p1.x,
         y1: p1.y,
@@ -1520,29 +1619,43 @@ export function renderSchematic(svg, state) {
         class: 'ghost-line',
       })
     );
+  } else if (layers.ghostLayer.childNodes.length > 0) {
+    layers.ghostLayer.replaceChildren();
   }
 
-  // 4. Solved current overlays (node voltages appear on hover popup)
-  if (solveResult && solveResult.ok) {
-    svg.appendChild(
-      renderSolvedOverlays(
+  // 4. Solved current overlays (kept mounted in place so CSS dot animations never reset on hover/pan/zoom)
+  const solvedKey = buildSolvedOverlayKey(
+    solveResult,
+    components,
+    showCurrentFlow !== false
+  );
+  if (layers.solvedKey !== solvedKey) {
+    layers.solvedKey = solvedKey;
+    if (solveResult && solveResult.ok) {
+      const freshOverlay = renderSolvedOverlays(
         solveResult,
         components,
         showCurrentFlow !== false
-      )
-    );
+      );
+      layers.solvedLayer.replaceChildren(...freshOverlay.childNodes);
+    } else {
+      layers.solvedLayer.replaceChildren();
+    }
   }
 
   // 4b. Digital Multimeter probe markers
   if (dmmVisible || dmmDevices.length > 0 || probeDragPreview) {
-    svg.appendChild(renderDmmOverlay(dmm, components, probeDragPreview, vb));
+    const freshDmm = renderDmmOverlay(dmm, components, probeDragPreview, vb);
+    layers.dmmLayer.replaceChildren(...freshDmm.childNodes);
+  } else if (layers.dmmLayer.childNodes.length > 0) {
+    layers.dmmLayer.replaceChildren();
   }
 
   // 5. Active pending / hovered node marker (O(1) on infinite grid)
-  const nodesLayer = el('g', { class: 'nodes-layer', 'pointer-events': 'none' });
+  const nodeMarkers = [];
   if (pendingStart) {
     const px = toPx(pendingStart);
-    nodesLayer.appendChild(
+    nodeMarkers.push(
       el('circle', {
         cx: px.x,
         cy: px.y,
@@ -1555,7 +1668,7 @@ export function renderSchematic(svg, state) {
   }
   if (hoverNode && (!pendingStart || !pointsEqual(hoverNode, pendingStart))) {
     const px = toPx(hoverNode);
-    nodesLayer.appendChild(
+    nodeMarkers.push(
       el('circle', {
         cx: px.x,
         cy: px.y,
@@ -1566,6 +1679,7 @@ export function renderSchematic(svg, state) {
       })
     );
   }
-  svg.appendChild(nodesLayer);
+  layers.nodesLayer.replaceChildren(...nodeMarkers);
 }
+
 

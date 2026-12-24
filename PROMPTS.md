@@ -309,6 +309,76 @@ This document records every prompt used to build **Circuits Hub** from the initi
 
 ---
 
+## 27. Add Rotate 90° Command (`R`) Preserving Connections
+**Refined Prompt:**
+> Add a **Rotate (`R`)** command that rotates the selected component 90° clockwise while keeping all of its electrical connections intact.
+
+**Status:** Worked  
+**Issues:**
+- Rotating long components (such as `R1`) 180° initially placed endpoints directly on original anchors; resolved by adding inward-shrink placement for `len >= 6` and perpendicular shifts (`±2..±6`) with collision-free L/U bridge wire routing.
+- An earlier unit test expected fixed `N1` ordering after rotation even though `solveCircuit` sorts nodes top-left; updated to assert voltages at exact physical coordinates.
+- A stale hover popover stayed open after pressing `R`; fixed by hiding the popover inside `rotateSelectedComponent()`.  
+**Result:**
+- Added `#rotate-btn` in the canvas toolbar, `#insp-rotate-btn` in **Component Properties**, keyboard shortcut `R`, and `rotateComponentKeepingConnections()` in `src/solver.js`.
+- Rotates `resistor`, `voltage_source`, `current_source`, `switch`, and `wire` in 90° steps using `rotAnchors`/`rotStep` so 4 presses restore the exact original layout with zero drift and zero leftover bridge wires; rotates `ground` visually in place around its terminal node.
+- Verified with unit tests (series, parallel, current source, odd-length, floating, ground) and Playwright checks across `90°`, `180°`, `270°`, and `360°`.
+
+---
+
+## 28. Add Animated Current Dots Scaling With Current Magnitude
+**Refined Prompt:**
+> Add animated current dots that move in the exact direction of current flow and move faster for higher current.
+
+**Status:** Worked  
+**Issues:**
+- The earlier dashed-line animation normalized speed to `maxCurrent`, so changing a single-loop circuit's current did not change visual speed and dashes did not read as crisp circular dots.  
+**Result:**
+- Added `CURRENT_DOT_SPACING`, `computeCurrentDotSpeed(amps)`, and `computeCurrentDotDuration(amps)` in `src/solver.js` using a monotonic curve (`4 + 8 * mA^0.48`, clamped `10–192 px/s`, `0` below `1e-9 A`) so world-space speed is identical on short and long wires carrying the same current and clearly faster on higher-current branches (e.g., Parallel Example: `V1 180 mA = 100.7 px/s`, `R1 120 mA = 83.6 px/s`, `R2 60 mA = 61.1 px/s`).
+- Rendered dual-layer glowing circular dots (`.current-flow-dot-ring` + `.current-flow-dot`) in `src/renderer.js` and `src/styles.css` for both Light and Dark themes, stopping cleanly at voltage/current source circle rims and tied to the **Current Flow** toggle.
+- Verified with unit tests and Playwright DOM & visual checks across Series and Parallel examples with 0 console errors.
+
+---
+
+## 29. Fix Current-Flow Animation Sticking When Moving the Cursor
+**Refined Prompt:**
+> Fix the current-flow animation getting stuck or stuttering whenever the cursor moves anywhere on the canvas.
+
+**Status:** Fixed  
+**Issues:**
+- `renderSchematic()` cleared `svg.innerHTML = ''` on every pointer hover update across grid dots, destroying and recreating `.current-flow-dot` nodes and restarting their CSS animations every time the cursor moved.  
+**Result:**
+- Refactored `renderSchematic()` in `src/renderer.js` to keep all 7 top-level SVG layer `<g>` nodes permanently mounted and added `buildSolvedOverlayKey()` so `.solved-overlay` is left completely untouched in the DOM whenever the solved circuit and **Current Flow** toggle have not changed.
+- Added unit tests in `src/renderer.test.js` and verified in Playwright that dot DOM identity and animation `startTime` remain bit-for-bit identical across cursor sweeps, `pointerleave`, and zoom wheel events while still updating immediately on **Stop**, **Run**, edits, or **Current Flow** toggles.
+
+---
+
+## 30. Save Circuit & All Results as a Professional Branded PNG Report
+**Refined Prompt:**
+> Add a function to save **only the circuit and all results** to your PC as a professionally designed PNG image featuring the app logo in the top-left corner and a watermark.
+
+**Status:** Worked  
+**Issues:**
+- Initial button click handler left a stale `updateRunStopControls()` call (caught immediately in Playwright console); updated to reuse `runAnalysis()` so unsolved circuits auto-solve before export.
+- Visual review of the exported Parallel Example PNG caught slight label crowding (`R2 · 200 Ω` near the zigzag, `GND · 0.000 V` overlapping `180.00 mA`) and watermarks hidden behind opaque white table cards; fixed by widening vertical component label offsets, placing the `GND` badge cleanly beneath the ground bars, dynamically positioning the `● SOLVED` pill beside the timestamp, left-aligning node badges, and layering subtle diagonal `CIRCUITS HUB` watermarks across the entire white report body plus a centered schematic watermark.  
+**Result:**
+- Added `src/exportReport.js`, `src/exportReport.test.js`, and the top-header **Save PNG** button (`#export-report-btn`, `.btn-export`).
+- Generates a crisp 2× Retina (`2240 px` wide) PNG report via native Canvas 2D vector drawing (works offline & on `file://` with zero CORS/taint issues), excluding all app UI/sidebars/toolbars/DMM docks.
+- Includes the official **Circuits Hub** logo in the top-left corner, subtle tiled & schematic watermarks, tightly auto-framed annotated schematic (node voltage badges + directional current arrows), 4-card KPI strip (`Nodes`, `Branches`, `Max Current`, `Total Power`), full **Node Voltages**, **Resistor Voltages**, **Branch Currents**, and verbatim **Printed Output Summary** tables, and clean filename generation based on the circuit name.
+- Verified **35/35** unit tests, `compile_applet`, `lint_applet`, and full-page Playwright visual inspection of both Series and Parallel exported PNGs with 0 console errors.
+
+---
+
+## 31. Update `PROMPTS.md` and `README.md` With Full Prompt History
+**Refined Prompt:**
+> Edit both `PROMPTS.md` and `README.md` to record all prompts from start to present, including whether each worked, any issues encountered, and the verified results.
+
+**Status:** Worked  
+**Issues:** None  
+**Result:**
+- Updated `PROMPTS.md` and `README.md` with Prompts 1–31, updated feature/architecture/shortcut descriptions, and refreshed test/export instructions.
+
+---
+
 ## Known Notes & Caveats
 - **Local `file://` usage:** Keep `app.js` and the `src/` folder right next to `index.html` (or open `dist/index.html` alongside `dist/app.js` and `dist/assets/`).
 - **Storage on strict `file://`:** If a browser blocks `localStorage` for `file://` files, saving/updating circuits still works during the current session in memory, but persists across reloads only on HTTP/HTTPS (GitHub Pages or `npm run dev`).

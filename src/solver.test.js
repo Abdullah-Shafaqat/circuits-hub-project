@@ -7,6 +7,10 @@ import {
   getSegmentPoints,
   inspectComponentElectrical,
   inspectNodeAtPoint,
+  CURRENT_DOT_SPACING,
+  computeCurrentDotDuration,
+  computeCurrentDotSpeed,
+  rotateComponentKeepingConnections,
   solveCircuit,
   translateComponent,
 } from './solver.js';
@@ -390,4 +394,142 @@ test('solves Norton current divider, negative current source, shorted source, an
   assert.equal(solvedOpen.ok, false);
   assert.match(solvedOpen.error, /current source|Singular/i);
 });
+
+test('rotateComponentKeepingConnections preserves exact series circuit values across 90, 180, 270, and 360 degrees', () => {
+  for (const targetId of ['R1', 'V1', 'R2']) {
+    const initial = createStarterCircuit();
+    const origComp = initial.find((c) => c.id === targetId);
+    let curr = initial;
+
+    for (let step = 1; step <= 4; step++) {
+      const res = rotateComponentKeepingConnections(curr, targetId);
+      assert.equal(res.ok, true, `${targetId} step ${step}: ${res.error || ''}`);
+      curr = res.components;
+
+      const solved = solveCircuit(curr);
+      assert.equal(solved.ok, true, `${targetId} step ${step} solve failed: ${solved.error || ''}`);
+      const vTopLeft = inspectNodeAtPoint(curr, { x: 10, y: 8 }, solved);
+      const vTopRight = inspectNodeAtPoint(curr, { x: 20, y: 8 }, solved);
+      const vBottom = inspectNodeAtPoint(curr, { x: 10, y: 12 }, solved);
+      assert.ok(Math.abs(vTopLeft.voltage - 12) < 1e-9, `${targetId} step ${step} V(10,8)=${vTopLeft.voltage}`);
+      assert.ok(Math.abs(vTopRight.voltage - 6) < 1e-9, `${targetId} step ${step} V(20,8)=${vTopRight.voltage}`);
+      assert.ok(Math.abs(vBottom.voltage - 0) < 1e-9, `${targetId} step ${step} V(10,12)=${vBottom.voltage}`);
+      for (const b of solved.branches) {
+        assert.ok(Math.abs(b.current - 0.006) < 1e-9, `${targetId} step ${step} ${b.id}=${b.current}`);
+      }
+
+      if (step < 4) {
+        const bridges = curr.filter((c) => c.autoRotateFor === targetId);
+        assert.ok(bridges.length > 0, `${targetId} step ${step} should create bridge wires`);
+      } else {
+        const back = curr.find((c) => c.id === targetId);
+        assert.deepEqual(back.from, origComp.from);
+        assert.deepEqual(back.to, origComp.to);
+        assert.equal(back.rotAnchors, undefined);
+        assert.equal(curr.filter((c) => c.autoRotateFor === targetId).length, 0);
+      }
+    }
+  }
+
+  // Ground rotates visually in place without moving its node
+  const gInit = createStarterCircuit();
+  const g1 = rotateComponentKeepingConnections(gInit, 'G1');
+  assert.equal(g1.ok, true);
+  assert.deepEqual(g1.rotated.at, { x: 14, y: 12 });
+  assert.equal(g1.rotated.rotation, 90);
+  assert.equal(solveCircuit(g1.components).ok, true);
+});
+
+test('rotateComponentKeepingConnections preserves parallel, current source, odd-length, and floating components', () => {
+  // Parallel circuit: 10 V across 100 Ω || 200 Ω
+  const parallel = [
+    { id: 'V1', type: 'voltage_source', from: { x: 10, y: 12 }, to: { x: 10, y: 8 }, value: 10 },
+    { id: 'W1', type: 'wire', from: { x: 10, y: 8 }, to: { x: 20, y: 8 } },
+    { id: 'R1', type: 'resistor', from: { x: 16, y: 8 }, to: { x: 16, y: 12 }, value: 100 },
+    { id: 'R2', type: 'resistor', from: { x: 20, y: 8 }, to: { x: 20, y: 12 }, value: 200 },
+    { id: 'W2', type: 'wire', from: { x: 20, y: 12 }, to: { x: 10, y: 12 } },
+    { id: 'G1', type: 'ground', at: { x: 10, y: 12 } },
+  ];
+  let pCurr = parallel;
+  for (let step = 1; step <= 4; step++) {
+    const res = rotateComponentKeepingConnections(pCurr, 'R1');
+    assert.equal(res.ok, true, `parallel R1 step ${step}: ${res.error || ''}`);
+    pCurr = res.components;
+    const solved = solveCircuit(pCurr);
+    assert.equal(solved.ok, true);
+    assert.ok(Math.abs(solved.branches.find((b) => b.id === 'R1').current - 0.1) < 1e-9);
+    assert.ok(Math.abs(solved.branches.find((b) => b.id === 'R2').current - 0.05) < 1e-9);
+    assert.ok(Math.abs(solved.branches.find((b) => b.id === 'V1').current - 0.15) < 1e-9);
+  }
+
+  // Current source circuit: 10 mA pushing upward into 1 kΩ
+  let iCurr = [
+    { id: 'I1', type: 'current_source', from: { x: 10, y: 12 }, to: { x: 10, y: 8 }, value: 0.01 },
+    { id: 'W1', type: 'wire', from: { x: 10, y: 8 }, to: { x: 16, y: 8 } },
+    { id: 'R1', type: 'resistor', from: { x: 16, y: 8 }, to: { x: 16, y: 12 }, value: 1000 },
+    { id: 'W2', type: 'wire', from: { x: 16, y: 12 }, to: { x: 10, y: 12 } },
+    { id: 'G1', type: 'ground', at: { x: 10, y: 12 } },
+  ];
+  for (let step = 1; step <= 4; step++) {
+    const res = rotateComponentKeepingConnections(iCurr, 'I1');
+    assert.equal(res.ok, true, `I1 step ${step}: ${res.error || ''}`);
+    iCurr = res.components;
+    const solved = solveCircuit(iCurr);
+    assert.equal(solved.ok, true);
+    assert.ok(Math.abs(solved.nodes.find((n) => n.id === 'N1').voltage - 10) < 1e-9);
+    assert.ok(Math.abs(solved.branches.find((b) => b.id === 'I1').current - 0.01) < 1e-9);
+  }
+
+  // Floating odd-length resistor creates zero bridge wires and returns cleanly after 4 steps
+  let odd = [
+    { id: 'R9', type: 'resistor', from: { x: 1, y: 2 }, to: { x: 4, y: 2 }, value: 470 },
+  ];
+  for (let step = 1; step <= 4; step++) {
+    const res = rotateComponentKeepingConnections(odd, 'R9');
+    assert.equal(res.ok, true);
+    odd = res.components;
+    assert.equal(odd.filter((c) => c.autoRotateFor === 'R9').length, 0);
+  }
+  assert.deepEqual(odd[0].from, { x: 1, y: 2 });
+  assert.deepEqual(odd[0].to, { x: 4, y: 2 });
+});
+
+test('computeCurrentDotSpeed and computeCurrentDotDuration scale monotonically with current', () => {
+  // Zero, sub-nanoamp, and invalid inputs stop animation completely
+  assert.equal(computeCurrentDotSpeed(0), 0);
+  assert.equal(computeCurrentDotSpeed(5e-10), 0);
+  assert.equal(computeCurrentDotSpeed(NaN), 0);
+  assert.equal(computeCurrentDotDuration(0), 0);
+
+  // Sign invariance (direction is carried by segment orientation)
+  assert.equal(computeCurrentDotSpeed(-0.05), computeCurrentDotSpeed(0.05));
+
+  // Strictly faster for higher current across realistic circuit magnitudes
+  const samples = [0.001, 0.006, 0.01, 0.05, 0.1, 0.15, 0.5, 1.0];
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1];
+    const curr = samples[i];
+    assert.ok(
+      computeCurrentDotSpeed(curr) > computeCurrentDotSpeed(prev),
+      `expected speed(${curr}) > speed(${prev})`
+    );
+    assert.ok(
+      computeCurrentDotDuration(curr) < computeCurrentDotDuration(prev),
+      `expected dur(${curr}) < dur(${prev})`
+    );
+  }
+
+  // Verify speed * duration === spacing (constant world speed independent of wire length)
+  const amps = 0.006;
+  assert.ok(
+    Math.abs(
+      computeCurrentDotSpeed(amps) * computeCurrentDotDuration(amps) -
+        CURRENT_DOT_SPACING
+    ) < 1e-9
+  );
+  // Parallel example branch separation (150 mA > 100 mA > 50 mA is unmistakable)
+  assert.ok(computeCurrentDotSpeed(0.15) > computeCurrentDotSpeed(0.05) * 1.5);
+});
+
+
 

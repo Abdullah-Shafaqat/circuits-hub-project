@@ -272,6 +272,41 @@ body {
   background-color: #f8fafc;
 }
 
+.btn-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  border-radius: 9999px;
+  padding: 0.45rem 0.95rem;
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.btn-export:hover:not(:disabled) {
+  background-color: rgba(59, 130, 246, 0.22);
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.btn-export.is-saved {
+  background-color: rgba(16, 185, 129, 0.2);
+  border-color: #34d399;
+  color: #a7f3d0;
+}
+
+.btn-export:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .btn-stop {
   display: inline-flex;
   align-items: center;
@@ -1428,27 +1463,57 @@ pre:focus-visible {
   fill: var(--accent-emerald-dark);
 }
 
-.current-flow-stream {
-  stroke: #38bdf8;
-  stroke-width: 3.25;
+.current-flow-track {
+  stroke: #0ea5e9;
+  stroke-width: 4;
   stroke-linecap: round;
-  stroke-dasharray: 4 14;
+  stroke-opacity: 0.22;
   fill: none;
-  animation: flow-current var(--flow-dur, 0.8s) linear infinite;
 }
 
-.current-flow-stream.is-resistor {
-  stroke: #2563eb;
-  stroke-width: 2.75;
-  stroke-opacity: 0.72;
+.current-flow-track.is-resistor {
+  stroke-width: 3;
+  stroke-opacity: 0.16;
 }
 
-@keyframes flow-current {
+.current-flow-dot-ring {
+  stroke: #0369a1;
+  stroke-width: 8.5;
+  stroke-linecap: round;
+  stroke-dasharray: 0.01 32;
+  fill: none;
+  filter: drop-shadow(0 0 2.5px rgba(14, 165, 233, 0.45));
+  animation: flow-current-dots var(--dot-dur, 1s) linear infinite;
+  animation-delay: var(--dot-delay, 0s);
+}
+
+.current-flow-dot-ring.is-resistor {
+  stroke-width: 6.75;
+  stroke-opacity: 0.9;
+}
+
+.current-flow-dot {
+  stroke: #38bdf8;
+  stroke-width: 5.25;
+  stroke-linecap: round;
+  stroke-dasharray: 0.01 32;
+  fill: none;
+  animation: flow-current-dots var(--dot-dur, 1s) linear infinite;
+  animation-delay: var(--dot-delay, 0s);
+}
+
+.current-flow-dot.is-resistor {
+  stroke: #7dd3fc;
+  stroke-width: 4;
+  stroke-opacity: 0.95;
+}
+
+@keyframes flow-current-dots {
   from {
-    stroke-dashoffset: 18;
+    stroke-dashoffset: 0;
   }
   to {
-    stroke-dashoffset: 0;
+    stroke-dashoffset: -32;
   }
 }
 
@@ -2795,9 +2860,23 @@ pre:focus-visible {
   stroke: #10b981;
 }
 
-:root[data-theme='dark'] .current-flow-stream.is-resistor {
-  stroke: #60a5fa;
-  stroke-opacity: 0.85;
+:root[data-theme='dark'] .current-flow-track {
+  stroke: #38bdf8;
+  stroke-opacity: 0.22;
+}
+
+:root[data-theme='dark'] .current-flow-dot-ring {
+  stroke: #0284c7;
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.72));
+}
+
+:root[data-theme='dark'] .current-flow-dot {
+  stroke: #e0f2fe;
+}
+
+:root[data-theme='dark'] .current-flow-dot.is-resistor {
+  stroke: #bae6fd;
+  stroke-opacity: 0.92;
 }
 
 :root[data-theme='dark'] .current-arrow {

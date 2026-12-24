@@ -8,6 +8,7 @@ import {
   inspectNodeAtPoint,
   isPointConnectedToCircuit,
   pointsEqual,
+  rotateComponentKeepingConnections,
   solveCircuit,
   translateComponent,
 } from './solver.js';
@@ -48,6 +49,7 @@ import {
   saveNewCircuit,
   updateSavedCircuit,
 } from './storage.js';
+import { exportCircuitReportPng } from './exportReport.js';
 
 function createParallelPreset() {
   return [
@@ -162,6 +164,7 @@ const centerViewBtn = document.getElementById('center-view-btn');
 const flowToggleBtn = document.getElementById('flow-toggle-btn');
 const undoBtn = document.getElementById('undo-btn');
 const redoBtn = document.getElementById('redo-btn');
+const rotateBtn = document.getElementById('rotate-btn');
 const deleteAllBtn = document.getElementById('delete-all-btn');
 
 const inspectorEmpty = document.getElementById('inspector-empty');
@@ -173,6 +176,7 @@ const inspValueGroup = document.getElementById('insp-value-group');
 const inspValueLabel = document.getElementById('insp-value-label');
 const inspValueInput = document.getElementById('insp-value');
 const inspUnit = document.getElementById('insp-unit');
+const inspRotateBtn = document.getElementById('insp-rotate-btn');
 const inspFlipBtn = document.getElementById('insp-flip-btn');
 const inspSwitchBtn = document.getElementById('insp-switch-btn');
 const inspDeleteBtn = document.getElementById('insp-delete-btn');
@@ -201,6 +205,8 @@ const resistorVoltagesTbody = document.getElementById('resistor-voltages-tbody')
 const branchesTbody = document.getElementById('branches-tbody');
 const printedOutput = document.getElementById('printed-output');
 const copyOutputBtn = document.getElementById('copy-output-btn');
+const exportReportBtn = document.getElementById('export-report-btn');
+const exportReportText = document.getElementById('export-report-text');
 
 const dmmPanel = document.getElementById('dmm-panel');
 const dmmCloseBtn = document.getElementById('dmm-close-btn');
@@ -587,7 +593,9 @@ function selectComponent(id) {
 }
 
 function removeComponent(id) {
-  state.components = state.components.filter((c) => c.id !== id);
+  state.components = state.components.filter(
+    (c) => c.id !== id && c.autoRotateFor !== id
+  );
   if (state.selectedId === id) {
     state.selectedId = null;
   }
@@ -602,6 +610,42 @@ function removeComponent(id) {
   }
   invalidateResults();
   commitHistory();
+  updateUI();
+}
+
+function rotateSelectedComponent() {
+  if (!state.selectedId) return;
+  const target = state.components.find((c) => c.id === state.selectedId);
+  if (!target || target.type === 'dmm') return;
+
+  flushPendingValueCommit();
+  hideCompPopover();
+  const beforeSnapshot = getSnapshot();
+  const wasRunning = isCircuitRunning();
+  const res = rotateComponentKeepingConnections(state.components, state.selectedId);
+  if (!res.ok) {
+    errorBanner.hidden = false;
+    errorBanner.textContent = res.error;
+    return;
+  }
+
+  state.components = res.components;
+  markModified();
+  commitHistory(beforeSnapshot);
+
+  if (wasRunning) {
+    state.solveResult = solveCircuit(state.components);
+    state.stopped = false;
+    state.dmmHold = false;
+    state.dmmHeldMeasurement = null;
+    if (isCircuitRunning() && hasAttachedProbes(getEffectiveDmmState())) {
+      triggerDmmSettle();
+    } else {
+      cancelDmmSettle();
+    }
+  } else {
+    invalidateResults();
+  }
   updateUI();
 }
 
@@ -758,6 +802,10 @@ function updateToolbar() {
 
 function updateInspector() {
   const comp = state.components.find((c) => c.id === state.selectedId);
+  const canRotate = Boolean(comp && comp.type !== 'dmm');
+  if (rotateBtn) {
+    rotateBtn.disabled = !canRotate;
+  }
   if (!comp) {
     inspectorEmpty.hidden = false;
     inspectorForm.hidden = true;
@@ -766,6 +814,9 @@ function updateInspector() {
 
   inspectorEmpty.hidden = true;
   inspectorForm.hidden = false;
+  if (inspRotateBtn) {
+    inspRotateBtn.hidden = !canRotate;
+  }
   inspId.textContent = comp.id;
 
   const typeNames = {
@@ -1601,10 +1652,28 @@ inspFlipBtn.addEventListener('click', () => {
   const oldFrom = comp.from;
   comp.from = comp.to;
   comp.to = oldFrom;
+  if (comp.rotAnchors) {
+    const oldAnchorFrom = comp.rotAnchors.from;
+    comp.rotAnchors.from = comp.rotAnchors.to;
+    comp.rotAnchors.to = oldAnchorFrom;
+    state.components = state.components.map((c) => {
+      if (c.autoRotateFor !== comp.id) return c;
+      if (c.autoRotateRole === 'F') return { ...c, autoRotateRole: 'T' };
+      if (c.autoRotateRole === 'T') return { ...c, autoRotateRole: 'F' };
+      return c;
+    });
+  }
   invalidateResults();
   commitHistory();
   updateUI();
 });
+
+if (inspRotateBtn) {
+  inspRotateBtn.addEventListener('click', rotateSelectedComponent);
+}
+if (rotateBtn) {
+  rotateBtn.addEventListener('click', rotateSelectedComponent);
+}
 
 if (inspSwitchBtn) {
   inspSwitchBtn.addEventListener('click', () => {
@@ -1637,6 +1706,54 @@ copyOutputBtn.addEventListener('click', async () => {
     sel.addRange(range);
   }
 });
+
+let exportResetTimer = null;
+if (exportReportBtn) {
+  exportReportBtn.addEventListener('click', () => {
+    const electricalCount = state.components.filter((c) => c && c.type !== 'dmm').length;
+    if (electricalCount === 0) {
+      errorBanner.hidden = false;
+      errorBanner.textContent = 'Add circuit components before saving a PNG report.';
+      return;
+    }
+
+    let solved = state.solveResult;
+    if (!solved || !solved.ok) {
+      runAnalysis();
+      solved = state.solveResult;
+    }
+
+    if (!solved || !solved.ok) {
+      errorBanner.hidden = false;
+      errorBanner.textContent =
+        solved?.error || 'Fix circuit errors before saving a PNG report.';
+      return;
+    }
+
+    const activeSave = state.savedCircuits.find((c) => c.id === state.activeSaveId);
+    const circuitName =
+      activeSave?.name || saveNameInput?.value.trim() || 'DC Circuit Report';
+
+    try {
+      exportCircuitReportPng({
+        components: state.components,
+        solveResult: solved,
+        circuitName,
+      });
+      exportReportBtn.classList.add('is-saved');
+      if (exportReportText) exportReportText.textContent = 'Saved';
+      clearTimeout(exportResetTimer);
+      exportResetTimer = setTimeout(() => {
+        exportReportBtn.classList.remove('is-saved');
+        if (exportReportText) exportReportText.textContent = 'Save PNG';
+      }, 1700);
+    } catch (err) {
+      errorBanner.hidden = false;
+      errorBanner.textContent =
+        err?.message || 'Unable to generate PNG report image.';
+    }
+  });
+}
 
 // Digital Multimeter Controls: Rotary Dial, Faceplate Buttons & Live Drag Probes
 function setDmmMode(mode) {
@@ -2528,9 +2645,12 @@ svg.addEventListener('pointermove', (e) => {
               !pointsEqual(moved.to, current.to);
         if (hasMoved) {
           dragState.moved = true;
-          state.components = state.components.map((c) =>
-            c.id === dragState.compId ? moved : c
-          );
+          const detached = { ...moved };
+          delete detached.rotAnchors;
+          delete detached.rotStep;
+          state.components = state.components
+            .filter((c) => c.autoRotateFor !== dragState.compId)
+            .map((c) => (c.id === dragState.compId ? detached : c));
           state.hoverNode = null;
           invalidateResults();
           updateInspector();
@@ -2908,6 +3028,14 @@ window.addEventListener('keydown', (e) => {
       setTool('select');
     } else if (state.selectedId) {
       selectComponent(null);
+    }
+    return;
+  }
+
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
+    if (state.selectedId) {
+      e.preventDefault();
+      rotateSelectedComponent();
     }
     return;
   }

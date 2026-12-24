@@ -1002,6 +1002,288 @@
       to: { x: comp.to.x + stepX, y: comp.to.y + stepY }
     };
   }
+  function buildPolylinePoints(waypoints) {
+    const deduped = [];
+    for (const wp of waypoints) {
+      if (deduped.length === 0 || !pointsEqual(deduped[deduped.length - 1], wp)) {
+        deduped.push({ x: wp.x, y: wp.y });
+      }
+    }
+    const allPts = [];
+    for (let i = 0; i < deduped.length - 1; i++) {
+      const seg = getSegmentPoints(deduped[i], deduped[i + 1]);
+      for (let j = 0; j < seg.length; j++) {
+        if (i > 0 && j === 0) continue;
+        allPts.push(seg[j]);
+      }
+    }
+    return { waypoints: deduped, points: allPts };
+  }
+  function buildOtherNetUnionFind(others) {
+    const ptKeys = /* @__PURE__ */ new Set();
+    const addPt = (pt) => {
+      ptKeys.add(pointKey(pt));
+    };
+    for (const c of others) {
+      if (c.type === "dmm") continue;
+      if (c.type === "ground") {
+        addPt(c.at);
+      } else if (c.type === "wire") {
+        for (const p of getSegmentPoints(c.from, c.to)) addPt(p);
+      } else {
+        addPt(c.from);
+        addPt(c.to);
+      }
+    }
+    const uf = new UnionFind(ptKeys);
+    const grounds = others.filter((c) => c.type === "ground");
+    for (const c of others) {
+      if (c.type === "wire") {
+        const seg = getSegmentPoints(c.from, c.to);
+        for (let i = 1; i < seg.length; i++) {
+          uf.union(pointKey(seg[0]), pointKey(seg[i]));
+        }
+      } else if (c.type === "switch" && c.closed !== false) {
+        uf.union(pointKey(c.from), pointKey(c.to));
+      }
+    }
+    if (grounds.length > 1) {
+      const g0 = pointKey(grounds[0].at);
+      for (let i = 1; i < grounds.length; i++) {
+        uf.union(g0, pointKey(grounds[i].at));
+      }
+    }
+    return { ptKeys, uf };
+  }
+  function collectForbiddenPoints(others, uf, allowedRoot, compBodyKeys, extraBlockedKeys = null) {
+    const forbidden = /* @__PURE__ */ new Set();
+    for (const k of compBodyKeys) forbidden.add(k);
+    if (extraBlockedKeys) {
+      for (const k of extraBlockedKeys) forbidden.add(k);
+    }
+    for (const c of others) {
+      if (c.type === "dmm") continue;
+      const pts = c.type === "ground" ? [c.at] : c.type === "wire" ? getSegmentPoints(c.from, c.to) : [c.from, c.to];
+      for (const p of pts) {
+        const k = pointKey(p);
+        if (allowedRoot && uf.parent.has(k) && uf.find(k) === allowedRoot) {
+          continue;
+        }
+        forbidden.add(k);
+      }
+    }
+    return forbidden;
+  }
+  function findBridgeWaypoints(start, end, forbiddenSet) {
+    if (pointsEqual(start, end)) return [];
+    const startKey = pointKey(start);
+    const endKey = pointKey(end);
+    const isRouteClear = (wps) => {
+      const poly = buildPolylinePoints(wps);
+      for (const p of poly.points) {
+        const k = pointKey(p);
+        if (k !== startKey && k !== endKey && forbiddenSet.has(k)) {
+          return false;
+        }
+      }
+      return poly;
+    };
+    const candidates = [
+      // Clean right-angle L-routes first
+      [start, { x: start.x, y: end.y }, end],
+      [start, { x: end.x, y: start.y }, end],
+      // Direct straight line fallback
+      [start, end]
+    ];
+    const offsets = [2, -2, 3, -3, 1, -1, 4, -4, 5, -5, 6, -6];
+    const isHoriz = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+    for (const off of offsets) {
+      if (isHoriz) {
+        candidates.push([start, { x: start.x, y: start.y + off }, { x: end.x, y: start.y + off }, end]);
+        candidates.push([start, { x: start.x, y: end.y + off }, { x: end.x, y: end.y + off }, end]);
+      } else {
+        candidates.push([start, { x: start.x + off, y: start.y }, { x: start.x + off, y: end.y }, end]);
+        candidates.push([start, { x: end.x + off, y: start.y }, { x: end.x + off, y: end.y }, end]);
+      }
+    }
+    for (const wps of candidates) {
+      const clear = isRouteClear(wps);
+      if (clear) return clear;
+    }
+    return null;
+  }
+  function rotateComponentKeepingConnections(components, compId) {
+    if (!Array.isArray(components) || !compId) {
+      return { ok: false, error: "Select a component to rotate.", components };
+    }
+    const target = components.find((c) => c.id === compId);
+    if (!target) {
+      return { ok: false, error: "Selected component was not found.", components };
+    }
+    if (target.type === "dmm") {
+      return { ok: false, error: "Digital Multimeter stays upright.", components };
+    }
+    if (target.type === "ground") {
+      const nextRotation = ((target.rotation || 0) + 90) % 360;
+      const rotated = { ...target, rotation: nextRotation };
+      return {
+        ok: true,
+        rotated,
+        components: components.map((c) => c.id === compId ? rotated : c)
+      };
+    }
+    const others = components.filter(
+      (c) => c.id !== compId && c.autoRotateFor !== compId
+    );
+    const anchorFrom = target.rotAnchors?.from ? { ...target.rotAnchors.from } : { ...target.from };
+    const anchorTo = target.rotAnchors?.to ? { ...target.rotAnchors.to } : { ...target.to };
+    const nextStep = ((target.rotStep || 0) + 1) % 4;
+    const cx = (anchorFrom.x + anchorTo.x) / 2;
+    const cy = (anchorFrom.y + anchorTo.y) / 2;
+    const origDx = anchorTo.x - anchorFrom.x;
+    const origDy = anchorTo.y - anchorFrom.y;
+    let rdx = origDx;
+    let rdy = origDy;
+    if (nextStep === 1) {
+      rdx = -origDy;
+      rdy = origDx;
+    } else if (nextStep === 2) {
+      rdx = -origDx;
+      rdy = -origDy;
+    } else if (nextStep === 3) {
+      rdx = origDy;
+      rdy = -origDx;
+    }
+    const newFrom = nextStep === 0 ? { ...anchorFrom } : {
+      x: Math.round(cx - rdx / 2),
+      y: Math.round(cy - rdy / 2)
+    };
+    const newTo = nextStep === 0 ? { ...anchorTo } : { x: newFrom.x + rdx, y: newFrom.y + rdy };
+    const rotatedBase = { ...target, from: newFrom, to: newTo };
+    if (nextStep === 0) {
+      delete rotatedBase.rotAnchors;
+      delete rotatedBase.rotStep;
+    } else {
+      rotatedBase.rotAnchors = { from: anchorFrom, to: anchorTo };
+      rotatedBase.rotStep = nextStep;
+    }
+    if (nextStep === 0) {
+      return {
+        ok: true,
+        rotated: rotatedBase,
+        components: [...others, rotatedBase]
+      };
+    }
+    const { ptKeys, uf } = buildOtherNetUnionFind(others);
+    const fromAnchorKey = pointKey(anchorFrom);
+    const toAnchorKey = pointKey(anchorTo);
+    const connectFrom = isPointConnectedToCircuit(others, anchorFrom);
+    const connectTo = isPointConnectedToCircuit(others, anchorTo);
+    const fromRoot = connectFrom && ptKeys.has(fromAnchorKey) ? uf.find(fromAnchorKey) : null;
+    const toRoot = connectTo && ptKeys.has(toAnchorKey) ? uf.find(toAnchorKey) : null;
+    const sameNet = Boolean(fromRoot && toRoot && fromRoot === toRoot);
+    const placementCandidates = [{ from: newFrom, to: newTo }];
+    const segLen = Math.hypot(rdx, rdy);
+    const isAxisHoriz = Math.abs(rdx) >= Math.abs(rdy);
+    if (nextStep === 2 && segLen >= 6 && (Math.abs(rdx) >= 6 || Math.abs(rdy) >= 6)) {
+      const sx = Math.sign(rdx);
+      const sy = Math.sign(rdy);
+      placementCandidates.push({
+        from: { x: newFrom.x + sx, y: newFrom.y + sy },
+        to: { x: newTo.x - sx, y: newTo.y - sy }
+      });
+    }
+    const shiftOffsets = [2, -2, 3, -3, 1, -1, 4, -4, 5, -5, 6, -6];
+    for (const off of shiftOffsets) {
+      const ox = isAxisHoriz ? 0 : off;
+      const oy = isAxisHoriz ? off : 0;
+      placementCandidates.push({
+        from: { x: newFrom.x + ox, y: newFrom.y + oy },
+        to: { x: newTo.x + ox, y: newTo.y + oy }
+      });
+    }
+    const makeWiresFromPoly = (poly, role) => {
+      const list = [];
+      if (!poly || !poly.waypoints || poly.waypoints.length < 2) return list;
+      for (let i = 0; i < poly.waypoints.length - 1; i++) {
+        list.push({
+          id: `W_${compId}_${role}${i + 1}`,
+          type: "wire",
+          from: { ...poly.waypoints[i] },
+          to: { ...poly.waypoints[i + 1] },
+          autoRotateFor: compId,
+          autoRotateRole: role
+        });
+      }
+      return list;
+    };
+    for (const cand of placementCandidates) {
+      const cFrom = cand.from;
+      const cTo = cand.to;
+      if (pointsEqual(cFrom, cTo)) continue;
+      const cFromKey = pointKey(cFrom);
+      const cToKey = pointKey(cTo);
+      if (connectFrom && !sameNet && ptKeys.has(cFromKey) && uf.find(cFromKey) !== fromRoot) {
+        continue;
+      }
+      if (connectTo && !sameNet && ptKeys.has(cToKey) && uf.find(cToKey) !== toRoot) {
+        continue;
+      }
+      const bodyKeys = new Set(getSegmentPoints(cFrom, cTo).map((p) => pointKey(p)));
+      const forbiddenFromBody = new Set(bodyKeys);
+      forbiddenFromBody.delete(cFromKey);
+      const forbiddenToBody = new Set(bodyKeys);
+      forbiddenToBody.delete(cToKey);
+      let fromPoly = null;
+      if (connectFrom && !pointsEqual(anchorFrom, cFrom)) {
+        const forbidden = collectForbiddenPoints(others, uf, fromRoot, forbiddenFromBody);
+        if (!sameNet) forbidden.add(toAnchorKey);
+        fromPoly = findBridgeWaypoints(anchorFrom, cFrom, forbidden);
+        if (!fromPoly) continue;
+      }
+      let toPoly = null;
+      if (connectTo && !pointsEqual(anchorTo, cTo)) {
+        const fromUsed = !sameNet && fromPoly ? new Set(fromPoly.points.map((p) => pointKey(p))) : null;
+        const forbidden = collectForbiddenPoints(
+          others,
+          uf,
+          toRoot,
+          forbiddenToBody,
+          fromUsed
+        );
+        if (!sameNet) forbidden.add(fromAnchorKey);
+        toPoly = findBridgeWaypoints(anchorTo, cTo, forbidden);
+        if (!toPoly) continue;
+      }
+      const rotatedFinal = { ...rotatedBase, from: cFrom, to: cTo };
+      const newBridges = [
+        ...makeWiresFromPoly(fromPoly, "F"),
+        ...makeWiresFromPoly(toPoly, "T")
+      ];
+      return {
+        ok: true,
+        rotated: rotatedFinal,
+        components: [...others, rotatedFinal, ...newBridges]
+      };
+    }
+    return {
+      ok: false,
+      error: `Cannot rotate ${target.id} here without shorting another wire or component.`,
+      components
+    };
+  }
+  var CURRENT_DOT_SPACING = 32;
+  function computeCurrentDotSpeed(amps) {
+    if (!Number.isFinite(amps) || Math.abs(amps) < 1e-9) return 0;
+    const mA = Math.abs(amps) * 1e3;
+    const speed = 4 + 8 * Math.pow(mA, 0.48);
+    return Math.min(192, Math.max(10, speed));
+  }
+  function computeCurrentDotDuration(amps, spacing = CURRENT_DOT_SPACING) {
+    const speed = computeCurrentDotSpeed(amps);
+    if (speed <= 0 || !Number.isFinite(spacing) || spacing <= 0) return 0;
+    return spacing / speed;
+  }
 
   // src/dmm.js
   var DMM_SETTLE_DURATION_MS = 1e3;
@@ -2337,7 +2619,12 @@
         "pointer-events": "all"
       })
     );
-    g.appendChild(
+    const rot = ((comp.rotation || 0) % 360 + 360) % 360;
+    const symbolGroup = rot === 0 ? g : el("g", { transform: `rotate(${rot} ${p.x} ${p.y})` });
+    if (symbolGroup !== g) {
+      g.appendChild(symbolGroup);
+    }
+    symbolGroup.appendChild(
       el("line", {
         x1: p.x,
         y1: p.y,
@@ -2346,7 +2633,7 @@
         class: "comp-ground-stroke"
       })
     );
-    g.appendChild(
+    symbolGroup.appendChild(
       el("line", {
         x1: p.x - 13,
         y1: p.y + 14,
@@ -2355,7 +2642,7 @@
         class: "comp-ground-stroke"
       })
     );
-    g.appendChild(
+    symbolGroup.appendChild(
       el("line", {
         x1: p.x - 8,
         y1: p.y + 20,
@@ -2364,7 +2651,7 @@
         class: "comp-ground-stroke"
       })
     );
-    g.appendChild(
+    symbolGroup.appendChild(
       el("line", {
         x1: p.x - 3,
         y1: p.y + 26,
@@ -2468,13 +2755,48 @@
   }
   function renderSolvedOverlays(solveResult, components, showCurrentFlow = true) {
     const overlay = el("g", { class: "solved-overlay" });
-    const maxCurrent = solveResult.branches.reduce(
-      (max, b) => b.current > max ? b.current : max,
-      0
-    );
-    const flowDur = (amps) => {
-      const ratio = maxCurrent > 0 ? Math.min(1, Math.max(0.18, amps / maxCurrent)) : 1;
-      return `${(1.35 - 0.8 * Math.sqrt(ratio)).toFixed(2)}s`;
+    const appendCurrentDots = (x1, y1, x2, y2, amps, opts = {}) => {
+      const dur = computeCurrentDotDuration(amps, CURRENT_DOT_SPACING);
+      const speed = computeCurrentDotSpeed(amps);
+      if (dur <= 0 || speed <= 0) return;
+      const { isResistor = false, phaseDistPx = 0, branchId = null } = opts;
+      const modPhase = phaseDistPx > 0 ? (CURRENT_DOT_SPACING - phaseDistPx % CURRENT_DOT_SPACING) % CURRENT_DOT_SPACING : 0;
+      const delaySec = modPhase > 0 ? -(modPhase / speed) : 0;
+      const styleVal = `--dot-dur: ${dur.toFixed(4)}s; --dot-delay: ${delaySec.toFixed(4)}s`;
+      const suffix = isResistor ? " is-resistor" : "";
+      overlay.appendChild(
+        el("line", {
+          x1,
+          y1,
+          x2,
+          y2,
+          class: `current-flow-track${suffix}`
+        })
+      );
+      overlay.appendChild(
+        el("line", {
+          x1,
+          y1,
+          x2,
+          y2,
+          class: `current-flow-dot-ring${suffix}`,
+          style: styleVal
+        })
+      );
+      overlay.appendChild(
+        el("line", {
+          x1,
+          y1,
+          x2,
+          y2,
+          class: `current-flow-dot${suffix}`,
+          style: styleVal,
+          "data-current-amps": Math.abs(amps).toExponential(6),
+          "data-dot-speed": speed.toFixed(2),
+          "data-dot-dur": dur.toFixed(4),
+          "data-branch-id": branchId || void 0
+        })
+      );
     };
     if (showCurrentFlow && Array.isArray(solveResult.wireFlows)) {
       const groundPts = components.filter((c) => c.type === "ground").map((c) => toPx(c.at));
@@ -2489,16 +2811,7 @@
         const uy = dy / len;
         const nx = -uy;
         const ny = ux;
-        overlay.appendChild(
-          el("line", {
-            x1: fromPx.x,
-            y1: fromPx.y,
-            x2: toPxPt.x,
-            y2: toPxPt.y,
-            class: "current-flow-stream",
-            style: `--flow-dur: ${flowDur(wf.current)}`
-          })
-        );
+        appendCurrentDots(fromPx.x, fromPx.y, toPxPt.x, toPxPt.y, wf.current);
         if (len >= 48) {
           const count = len >= 220 ? 2 : 1;
           for (let k = 1; k <= count; k++) {
@@ -2544,37 +2857,19 @@
           const midY = (fromPx.y + toPxPt.y) / 2;
           const rimA = { x: midX - ux * radius, y: midY - uy * radius };
           const rimB = { x: midX + ux * radius, y: midY + uy * radius };
-          overlay.appendChild(
-            el("line", {
-              x1: fromPx.x,
-              y1: fromPx.y,
-              x2: rimA.x,
-              y2: rimA.y,
-              class: "current-flow-stream",
-              style: `--flow-dur: ${flowDur(b.current)}`
-            })
-          );
-          overlay.appendChild(
-            el("line", {
-              x1: rimB.x,
-              y1: rimB.y,
-              x2: toPxPt.x,
-              y2: toPxPt.y,
-              class: "current-flow-stream",
-              style: `--flow-dur: ${flowDur(b.current)}`
-            })
-          );
+          const rimBDist = Math.hypot(rimB.x - fromPx.x, rimB.y - fromPx.y);
+          appendCurrentDots(fromPx.x, fromPx.y, rimA.x, rimA.y, b.current, {
+            branchId: b.id
+          });
+          appendCurrentDots(rimB.x, rimB.y, toPxPt.x, toPxPt.y, b.current, {
+            phaseDistPx: rimBDist,
+            branchId: b.id
+          });
         } else {
-          overlay.appendChild(
-            el("line", {
-              x1: fromPx.x,
-              y1: fromPx.y,
-              x2: toPxPt.x,
-              y2: toPxPt.y,
-              class: "current-flow-stream is-resistor",
-              style: `--flow-dur: ${flowDur(b.current)}`
-            })
-          );
+          appendCurrentDots(fromPx.x, fromPx.y, toPxPt.x, toPxPt.y, b.current, {
+            isResistor: b.type === "resistor",
+            branchId: b.id
+          });
         }
       }
       const ax = fromPx.x + ux * Math.min(26, len * 0.22);
@@ -2774,30 +3069,25 @@
     }
     return overlay;
   }
-  function renderSchematic(svg2, state2) {
-    const vb = state2.viewBox || { x: 0, y: 0, width: SVG_WIDTH, height: SVG_HEIGHT };
-    svg2.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.width} ${vb.height}`);
-    svg2.innerHTML = "";
-    const {
-      components,
-      selectedId,
-      pendingStart,
-      hoverNode,
-      activeTool,
-      solveResult,
-      showCurrentFlow,
-      showLabels = true,
-      dmm,
-      dmmVisible,
-      dmmMeasurement,
-      probeDragPreview,
-      isPanning
-    } = state2;
-    svg2.classList.remove("mode-select", "mode-delete", "mode-probe-branch", "is-panning");
-    if (activeTool === "select") svg2.classList.add("mode-select");
-    if (activeTool === "delete") svg2.classList.add("mode-delete");
-    if (activeTool === "probe_branch") svg2.classList.add("mode-probe-branch");
-    if (isPanning) svg2.classList.add("is-panning");
+  var svgLayerCache = /* @__PURE__ */ new WeakMap();
+  function buildSolvedOverlayKey(solveResult, components, showCurrentFlow = true) {
+    if (!solveResult || !solveResult.ok) return "none";
+    const groundSig = (components || []).filter((c) => c.type === "ground").map((c) => `${c.at.x},${c.at.y}`).join(";");
+    const flowFlag = showCurrentFlow ? "1" : "0";
+    const branchSig = (solveResult.branches || []).map(
+      (b) => `${b.id}:${b.type}:${b.current.toExponential(6)}:${b.directionFromPoint.x},${b.directionFromPoint.y}>${b.directionToPoint.x},${b.directionToPoint.y}`
+    ).join("|");
+    const wireSig = showCurrentFlow && Array.isArray(solveResult.wireFlows) ? solveResult.wireFlows.map(
+      (w) => `${w.current.toExponential(6)}:${w.directionFromPoint.x},${w.directionFromPoint.y}>${w.directionToPoint.x},${w.directionToPoint.y}`
+    ).join("|") : "";
+    return `${flowFlag}#${groundSig}#${branchSig}#${wireSig}`;
+  }
+  function ensurePersistentLayers(svg2) {
+    let cached = svgLayerCache.get(svg2);
+    if (cached && cached.defs.parentNode === svg2 && cached.gridLayer.parentNode === svg2 && cached.compLayer.parentNode === svg2 && cached.ghostLayer.parentNode === svg2 && cached.solvedLayer.parentNode === svg2 && cached.dmmLayer.parentNode === svg2 && cached.nodesLayer.parentNode === svg2) {
+      return cached;
+    }
+    svg2.replaceChildren();
     const defs = el("defs");
     const halfCell = CELL / 2;
     const pattern = el("pattern", {
@@ -2835,81 +3125,130 @@
       })
     );
     defs.appendChild(pattern);
-    svg2.appendChild(defs);
-    const gridGroup = el("g", { class: "grid-layer" });
-    gridGroup.appendChild(
-      el("rect", {
-        x: vb.x - CELL,
-        y: vb.y - CELL,
-        width: vb.width + CELL * 2,
-        height: vb.height + CELL * 2,
-        fill: "url(#infinite-grid-pattern)"
-      })
-    );
-    const originPx = toPx({ x: 0, y: 0 });
-    if (originPx.x >= vb.x - 40 && originPx.x <= vb.x + vb.width + 40 && originPx.y >= vb.y - 40 && originPx.y <= vb.y + vb.height + 40) {
-      gridGroup.appendChild(
-        el("line", {
-          x1: originPx.x - 10,
-          y1: originPx.y,
-          x2: originPx.x + 10,
-          y2: originPx.y,
-          class: "origin-crosshair"
-        })
-      );
-      gridGroup.appendChild(
-        el("line", {
-          x1: originPx.x,
-          y1: originPx.y - 10,
-          x2: originPx.x,
-          y2: originPx.y + 10,
-          class: "origin-crosshair"
-        })
-      );
-      gridGroup.appendChild(
-        el(
-          "text",
-          {
-            x: originPx.x + 6,
-            y: originPx.y - 5,
-            class: "origin-label"
-          },
-          "0,0"
-        )
-      );
-    }
-    svg2.appendChild(gridGroup);
+    const gridLayer = el("g", { class: "grid-layer" });
     const compLayer = el("g", { class: "components-layer" });
+    const ghostLayer = el("g", { class: "ghost-layer", "pointer-events": "none" });
+    const solvedLayer = el("g", { class: "solved-overlay" });
+    const dmmLayer = el("g", { class: "dmm-overlay" });
+    const nodesLayer = el("g", { class: "nodes-layer", "pointer-events": "none" });
+    svg2.appendChild(defs);
+    svg2.appendChild(gridLayer);
+    svg2.appendChild(compLayer);
+    svg2.appendChild(ghostLayer);
+    svg2.appendChild(solvedLayer);
+    svg2.appendChild(dmmLayer);
+    svg2.appendChild(nodesLayer);
+    cached = {
+      defs,
+      gridLayer,
+      compLayer,
+      ghostLayer,
+      solvedLayer,
+      dmmLayer,
+      nodesLayer,
+      gridKey: null,
+      solvedKey: null
+    };
+    svgLayerCache.set(svg2, cached);
+    return cached;
+  }
+  function renderSchematic(svg2, state2) {
+    const vb = state2.viewBox || { x: 0, y: 0, width: SVG_WIDTH, height: SVG_HEIGHT };
+    svg2.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.width} ${vb.height}`);
+    const {
+      components,
+      selectedId,
+      pendingStart,
+      hoverNode,
+      activeTool,
+      solveResult,
+      showCurrentFlow,
+      showLabels = true,
+      dmm,
+      dmmVisible,
+      dmmMeasurement,
+      probeDragPreview,
+      isPanning
+    } = state2;
+    svg2.classList.remove("mode-select", "mode-delete", "mode-probe-branch", "is-panning");
+    if (activeTool === "select") svg2.classList.add("mode-select");
+    if (activeTool === "delete") svg2.classList.add("mode-delete");
+    if (activeTool === "probe_branch") svg2.classList.add("mode-probe-branch");
+    if (isPanning) svg2.classList.add("is-panning");
+    const layers = ensurePersistentLayers(svg2);
+    const gridKey = `${vb.x},${vb.y},${vb.width},${vb.height}`;
+    if (layers.gridKey !== gridKey) {
+      layers.gridKey = gridKey;
+      const gridNodes = [
+        el("rect", {
+          x: vb.x - CELL,
+          y: vb.y - CELL,
+          width: vb.width + CELL * 2,
+          height: vb.height + CELL * 2,
+          fill: "url(#infinite-grid-pattern)"
+        })
+      ];
+      const originPx = toPx({ x: 0, y: 0 });
+      if (originPx.x >= vb.x - 40 && originPx.x <= vb.x + vb.width + 40 && originPx.y >= vb.y - 40 && originPx.y <= vb.y + vb.height + 40) {
+        gridNodes.push(
+          el("line", {
+            x1: originPx.x - 10,
+            y1: originPx.y,
+            x2: originPx.x + 10,
+            y2: originPx.y,
+            class: "origin-crosshair"
+          }),
+          el("line", {
+            x1: originPx.x,
+            y1: originPx.y - 10,
+            x2: originPx.x,
+            y2: originPx.y + 10,
+            class: "origin-crosshair"
+          }),
+          el(
+            "text",
+            {
+              x: originPx.x + 6,
+              y: originPx.y - 5,
+              class: "origin-label"
+            },
+            "0,0"
+          )
+        );
+      }
+      layers.gridLayer.replaceChildren(...gridNodes);
+    }
+    const compNodes = [];
     const wires = components.filter((c) => c.type === "wire");
     const active = components.filter(
       (c) => c.type === "resistor" || c.type === "voltage_source" || c.type === "current_source" || c.type === "switch"
     );
     const grounds = components.filter((c) => c.type === "ground");
     const dmmDevices = components.filter((c) => c.type === "dmm");
-    for (const w of wires) compLayer.appendChild(renderWire(w, w.id === selectedId));
+    for (const w of wires) compNodes.push(renderWire(w, w.id === selectedId));
     for (const c of active) {
       if (c.type === "resistor") {
-        compLayer.appendChild(renderResistor(c, c.id === selectedId, showLabels !== false));
+        compNodes.push(renderResistor(c, c.id === selectedId, showLabels !== false));
       } else if (c.type === "switch") {
-        compLayer.appendChild(renderSwitch(c, c.id === selectedId, showLabels !== false));
+        compNodes.push(renderSwitch(c, c.id === selectedId, showLabels !== false));
       } else if (c.type === "current_source") {
-        compLayer.appendChild(renderCurrentSource(c, c.id === selectedId, showLabels !== false));
+        compNodes.push(renderCurrentSource(c, c.id === selectedId, showLabels !== false));
       } else {
-        compLayer.appendChild(renderVoltageSource(c, c.id === selectedId, showLabels !== false));
+        compNodes.push(renderVoltageSource(c, c.id === selectedId, showLabels !== false));
       }
     }
     for (const gComp of grounds) {
-      compLayer.appendChild(renderGround(gComp, gComp.id === selectedId));
+      compNodes.push(renderGround(gComp, gComp.id === selectedId));
     }
     for (const dmmComp of dmmDevices) {
-      compLayer.appendChild(
+      compNodes.push(
         renderDmmDevice(dmmComp, dmmComp.id === selectedId, dmmMeasurement, vb)
       );
     }
     const junctions = computeJunctionPoints(components);
     for (const j of junctions) {
       const p = toPx(j);
-      compLayer.appendChild(
+      compNodes.push(
         el("circle", {
           cx: p.x,
           cy: p.y,
@@ -2918,11 +3257,11 @@
         })
       );
     }
-    svg2.appendChild(compLayer);
+    layers.compLayer.replaceChildren(...compNodes);
     if (pendingStart && hoverNode && !pointsEqual(pendingStart, hoverNode)) {
       const p1 = toPx(pendingStart);
       const p2 = toPx(hoverNode);
-      svg2.appendChild(
+      layers.ghostLayer.replaceChildren(
         el("line", {
           x1: p1.x,
           y1: p1.y,
@@ -2931,23 +3270,37 @@
           class: "ghost-line"
         })
       );
+    } else if (layers.ghostLayer.childNodes.length > 0) {
+      layers.ghostLayer.replaceChildren();
     }
-    if (solveResult && solveResult.ok) {
-      svg2.appendChild(
-        renderSolvedOverlays(
+    const solvedKey = buildSolvedOverlayKey(
+      solveResult,
+      components,
+      showCurrentFlow !== false
+    );
+    if (layers.solvedKey !== solvedKey) {
+      layers.solvedKey = solvedKey;
+      if (solveResult && solveResult.ok) {
+        const freshOverlay = renderSolvedOverlays(
           solveResult,
           components,
           showCurrentFlow !== false
-        )
-      );
+        );
+        layers.solvedLayer.replaceChildren(...freshOverlay.childNodes);
+      } else {
+        layers.solvedLayer.replaceChildren();
+      }
     }
     if (dmmVisible || dmmDevices.length > 0 || probeDragPreview) {
-      svg2.appendChild(renderDmmOverlay(dmm, components, probeDragPreview, vb));
+      const freshDmm = renderDmmOverlay(dmm, components, probeDragPreview, vb);
+      layers.dmmLayer.replaceChildren(...freshDmm.childNodes);
+    } else if (layers.dmmLayer.childNodes.length > 0) {
+      layers.dmmLayer.replaceChildren();
     }
-    const nodesLayer = el("g", { class: "nodes-layer", "pointer-events": "none" });
+    const nodeMarkers = [];
     if (pendingStart) {
       const px = toPx(pendingStart);
-      nodesLayer.appendChild(
+      nodeMarkers.push(
         el("circle", {
           cx: px.x,
           cy: px.y,
@@ -2960,7 +3313,7 @@
     }
     if (hoverNode && (!pendingStart || !pointsEqual(hoverNode, pendingStart))) {
       const px = toPx(hoverNode);
-      nodesLayer.appendChild(
+      nodeMarkers.push(
         el("circle", {
           cx: px.x,
           cy: px.y,
@@ -2971,7 +3324,7 @@
         })
       );
     }
-    svg2.appendChild(nodesLayer);
+    layers.nodesLayer.replaceChildren(...nodeMarkers);
   }
 
   // src/viewport.js
@@ -3235,6 +3588,1069 @@
     return next;
   }
 
+  // src/exportReport.js
+  var REPORT_SCALE = 2;
+  var REPORT_WIDTH = 1120;
+  var REPORT_SHEET_MARGIN = 28;
+  var REPORT_CARD_PAD = 28;
+  function formatReportTimestamp(date = /* @__PURE__ */ new Date()) {
+    const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : /* @__PURE__ */ new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  function buildReportFilename(circuitName = "", date = /* @__PURE__ */ new Date()) {
+    const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : /* @__PURE__ */ new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const datePart = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const slug = String(circuitName || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+    return slug ? `circuits-hub-${slug}-${datePart}.png` : `circuits-hub-report-${datePart}.png`;
+  }
+  function computeExportBounds(components, marginCells = 1.65) {
+    const electrical = (components || []).filter((c) => c && c.type !== "dmm");
+    if (electrical.length === 0) {
+      return {
+        minX: -marginCells,
+        minY: -marginCells,
+        maxX: 10 + marginCells,
+        maxY: 6 + marginCells,
+        widthCells: 10 + marginCells * 2,
+        heightCells: 6 + marginCells * 2,
+        empty: true
+      };
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const expand = (pt, extra = 0) => {
+      if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
+      minX = Math.min(minX, pt.x - extra);
+      minY = Math.min(minY, pt.y - extra);
+      maxX = Math.max(maxX, pt.x + extra);
+      maxY = Math.max(maxY, pt.y + extra);
+    };
+    for (const c of electrical) {
+      if (c.type === "ground") {
+        expand(c.at, 0.9);
+      } else {
+        expand(c.from, 0.65);
+        expand(c.to, 0.65);
+      }
+    }
+    if (!Number.isFinite(minX)) {
+      return {
+        minX: -marginCells,
+        minY: -marginCells,
+        maxX: 10 + marginCells,
+        maxY: 6 + marginCells,
+        widthCells: 10 + marginCells * 2,
+        heightCells: 6 + marginCells * 2,
+        empty: true
+      };
+    }
+    minX -= marginCells;
+    minY -= marginCells;
+    maxX += marginCells;
+    maxY += marginCells;
+    const minSpanX = 6;
+    const minSpanY = 4;
+    if (maxX - minX < minSpanX) {
+      const cx = (minX + maxX) / 2;
+      minX = cx - minSpanX / 2;
+      maxX = cx + minSpanX / 2;
+    }
+    if (maxY - minY < minSpanY) {
+      const cy = (minY + maxY) / 2;
+      minY = cy - minSpanY / 2;
+      maxY = cy + minSpanY / 2;
+    }
+    return {
+      minX,
+      minY,
+      maxX,
+      maxY,
+      widthCells: maxX - minX,
+      heightCells: maxY - minY,
+      empty: false
+    };
+  }
+  function computeReportLayout(solveResult, components) {
+    const cardX = REPORT_SHEET_MARGIN;
+    const cardY = REPORT_SHEET_MARGIN;
+    const cardW = REPORT_WIDTH - REPORT_SHEET_MARGIN * 2;
+    const contentX = cardX + REPORT_CARD_PAD;
+    const contentW = cardW - REPORT_CARD_PAD * 2;
+    const headerH = 92;
+    let y = cardY + headerH + 22;
+    const bounds = computeExportBounds(components);
+    const idealSchemH = Math.round(
+      Math.min(430, Math.max(290, bounds.heightCells / bounds.widthCells * contentW))
+    );
+    const schematicSection = {
+      x: contentX,
+      y,
+      w: contentW,
+      headerH: 30,
+      boxY: y + 30,
+      boxH: idealSchemH
+    };
+    y = schematicSection.boxY + schematicSection.boxH + 20;
+    const isSolved = Boolean(solveResult && solveResult.ok);
+    const nodes = isSolved ? solveResult.nodes || [] : [];
+    const branches = isSolved ? solveResult.branches || [] : [];
+    const resistors = branches.filter((b) => b.type === "resistor");
+    const summaryLines = isSolved && solveResult.summaryText ? String(solveResult.summaryText).replace(/\r/g, "").split("\n") : [];
+    const kpiRect = { x: contentX, y, w: contentW, h: 68 };
+    y += kpiRect.h + 20;
+    const colGap = 18;
+    const leftColW = Math.round(contentW * 0.36);
+    const rightColW = contentW - leftColW - colGap;
+    const rowH = 32;
+    const tableHeaderH = 34;
+    const tableTitleH = 38;
+    const nodeRows = Math.max(1, nodes.length);
+    const resRows = Math.max(1, resistors.length);
+    const pairH = tableTitleH + tableHeaderH + Math.max(nodeRows, resRows) * rowH + 10;
+    const nodesTable = {
+      x: contentX,
+      y,
+      w: leftColW,
+      h: pairH,
+      titleH: tableTitleH,
+      headerH: tableHeaderH,
+      rowH
+    };
+    const resistorsTable = {
+      x: contentX + leftColW + colGap,
+      y,
+      w: rightColW,
+      h: pairH,
+      titleH: tableTitleH,
+      headerH: tableHeaderH,
+      rowH
+    };
+    y += pairH + 18;
+    const branchRows = Math.max(1, branches.length);
+    const branchTable = {
+      x: contentX,
+      y,
+      w: contentW,
+      h: tableTitleH + tableHeaderH + branchRows * rowH + 10,
+      titleH: tableTitleH,
+      headerH: tableHeaderH,
+      rowH
+    };
+    y += branchTable.h + 18;
+    const summaryLineH = 18;
+    const summaryBox = summaryLines.length > 0 ? {
+      x: contentX,
+      y,
+      w: contentW,
+      titleH: 36,
+      h: 36 + 22 + summaryLines.length * summaryLineH + 12,
+      lineH: summaryLineH
+    } : null;
+    if (summaryBox) {
+      y += summaryBox.h + 20;
+    }
+    const footerH = 48;
+    const cardH = y - cardY + footerH;
+    const totalH = cardH + REPORT_SHEET_MARGIN * 2;
+    return {
+      width: REPORT_WIDTH,
+      height: totalH,
+      card: { x: cardX, y: cardY, w: cardW, h: cardH },
+      header: { x: cardX, y: cardY, w: cardW, h: headerH },
+      schematic: schematicSection,
+      bounds,
+      kpi: kpiRect,
+      nodesTable,
+      resistorsTable,
+      branchTable,
+      summaryBox,
+      summaryLines,
+      footer: { x: cardX, y: cardY + cardH - footerH, w: cardW, h: footerH }
+    };
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+  function drawBrandLogo(ctx, x, y, size) {
+    ctx.save();
+    const grad = ctx.createLinearGradient(x, y, x + size, y + size);
+    grad.addColorStop(0, "#3b82f6");
+    grad.addColorStop(0.5, "#2563eb");
+    grad.addColorStop(1, "#1d4ed8");
+    ctx.fillStyle = grad;
+    roundRect(ctx, x, y, size, size, size * 0.25);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.lineWidth = Math.max(1, size * 0.03);
+    ctx.stroke();
+    const s = size / 24;
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.arc(5, 12, 2.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(19, 12, 2.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(7.2, 12);
+    ctx.lineTo(9, 12);
+    ctx.lineTo(10.5, 8);
+    ctx.lineTo(13.5, 16);
+    ctx.lineTo(15, 12);
+    ctx.lineTo(16.8, 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+  function drawTiledWatermark(ctx, card, startY, endY) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(card.x + 1, startY, card.w - 2, Math.max(0, endY - startY));
+    ctx.clip();
+    ctx.translate(card.x + card.w / 2, (startY + endY) / 2);
+    ctx.rotate(-24 * Math.PI / 180);
+    ctx.font = "700 24px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillStyle = "rgba(37, 99, 235, 0.036)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const spanX = card.w * 1.6;
+    const spanY = (endY - startY) * 1.9 + card.w * 0.6;
+    const stepX = 300;
+    const stepY = 152;
+    for (let wy = -spanY / 2; wy <= spanY / 2; wy += stepY) {
+      const offset = Math.round(wy / stepY) % 2 === 0 ? 0 : stepX / 2;
+      for (let wx = -spanX / 2; wx <= spanX / 2; wx += stepX) {
+        ctx.fillText("CIRCUITS HUB", wx + offset, wy);
+      }
+    }
+    ctx.restore();
+  }
+  function drawSchematicWatermark(ctx, box) {
+    ctx.save();
+    roundRect(ctx, box.x, box.y, box.w, box.h, 10);
+    ctx.clip();
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    ctx.globalAlpha = 0.085;
+    drawBrandLogo(ctx, cx - 152, cy - 28, 56);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "700 38px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("CIRCUITS HUB", cx - 82, cy);
+    ctx.restore();
+  }
+  function computeJunctions(components) {
+    const degree = /* @__PURE__ */ new Map();
+    const bump = (pt) => {
+      const k = pointKey(pt);
+      degree.set(k, { pt, count: (degree.get(k)?.count || 0) + 1 });
+    };
+    for (const c of components) {
+      if (!c || c.type === "dmm") continue;
+      if (c.type === "ground") {
+        bump(c.at);
+      } else if (c.type === "wire") {
+        const seg = getSegmentPoints(c.from, c.to);
+        bump(c.from);
+        bump(c.to);
+        for (let i = 1; i < seg.length - 1; i++) {
+          bump(seg[i]);
+        }
+      } else {
+        bump(c.from);
+        bump(c.to);
+      }
+    }
+    return [...degree.values()].filter((v) => v.count >= 3).map((v) => v.pt);
+  }
+  function drawPillLabel(ctx, text, cx, cy, opts = {}) {
+    const {
+      bg = "#ffffff",
+      border = "#cbd5e1",
+      color = "#0f172a",
+      font = '600 11px "IBM Plex Mono", ui-monospace, monospace',
+      padX = 6,
+      h = 18,
+      radius = 5
+    } = opts;
+    ctx.save();
+    ctx.font = font;
+    const w = ctx.measureText(text).width + padX * 2;
+    ctx.fillStyle = bg;
+    roundRect(ctx, cx - w / 2, cy - h / 2, w, h, radius);
+    ctx.fill();
+    if (border) {
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, cx, cy + 0.5);
+    ctx.restore();
+  }
+  function drawArrowHead(ctx, cx, cy, ux, uy, size, fill) {
+    const nx = -uy;
+    const ny = ux;
+    ctx.save();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(cx + ux * size, cy + uy * size);
+    ctx.lineTo(cx - ux * (size * 0.72) + nx * (size * 0.68), cy - uy * (size * 0.72) + ny * (size * 0.68));
+    ctx.lineTo(cx - ux * (size * 0.72) - nx * (size * 0.68), cy - uy * (size * 0.72) - ny * (size * 0.68));
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+  function drawExportSchematic(ctx, box, components, solveResult, bounds) {
+    ctx.save();
+    ctx.fillStyle = "#fbfdff";
+    roundRect(ctx, box.x, box.y, box.w, box.h, 10);
+    ctx.fill();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+    const padPx = 24;
+    const availW = box.w - padPx * 2;
+    const availH = box.h - padPx * 2;
+    const scale = Math.min(availW / bounds.widthCells, availH / bounds.heightCells);
+    const drawnW = bounds.widthCells * scale;
+    const drawnH = bounds.heightCells * scale;
+    const originX = box.x + (box.w - drawnW) / 2 - bounds.minX * scale;
+    const originY = box.y + (box.h - drawnH) / 2 - bounds.minY * scale;
+    const toPt = (p) => ({
+      x: originX + p.x * scale,
+      y: originY + p.y * scale
+    });
+    ctx.save();
+    roundRect(ctx, box.x, box.y, box.w, box.h, 10);
+    ctx.clip();
+    const dotStep = Math.max(18, Math.min(48, scale));
+    const startX = originX + Math.floor((box.x - originX) / dotStep) * dotStep;
+    const startY = originY + Math.floor((box.y - originY) / dotStep) * dotStep;
+    ctx.fillStyle = "rgba(148, 163, 184, 0.32)";
+    for (let gx = startX; gx <= box.x + box.w; gx += dotStep) {
+      for (let gy = startY; gy <= box.y + box.h; gy += dotStep) {
+        ctx.beginPath();
+        ctx.arc(gx, gy, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    drawSchematicWatermark(ctx, box);
+    const electrical = (components || []).filter((c) => c && c.type !== "dmm");
+    if (solveResult?.ok && Array.isArray(solveResult.wireFlows)) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(14, 165, 233, 0.24)";
+      ctx.lineWidth = Math.max(5, scale * 0.19);
+      ctx.lineCap = "round";
+      for (const wf of solveResult.wireFlows) {
+        if (wf.current < 1e-9) continue;
+        const a = toPt(wf.directionFromPoint);
+        const b = toPt(wf.directionToPoint);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    for (const w of electrical.filter((c) => c.type === "wire")) {
+      const a = toPt(w.from);
+      const b = toPt(w.to);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+    const strokeW = 2.6;
+    for (const c of electrical) {
+      if (c.type === "wire" || c.type === "ground") continue;
+      const a = toPt(c.from);
+      const b = toPt(c.to);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      if (c.type === "resistor") {
+        const bodyLen = Math.min(len * 0.56, Math.max(44, scale * 2.1));
+        const amp = Math.min(11, Math.max(7, scale * 0.28));
+        const leadStart = { x: midX - ux * (bodyLen / 2), y: midY - uy * (bodyLen / 2) };
+        const leadEnd = { x: midX + ux * (bodyLen / 2), y: midY + uy * (bodyLen / 2) };
+        ctx.save();
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = strokeW;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(leadStart.x, leadStart.y);
+        const zigCount = 6;
+        for (let i = 1; i <= zigCount; i++) {
+          const t = (i - 0.5) / zigCount;
+          const side = i % 2 === 1 ? 1 : -1;
+          ctx.lineTo(
+            leadStart.x + ux * (bodyLen * t) + nx * (amp * side),
+            leadStart.y + uy * (bodyLen * t) + ny * (amp * side)
+          );
+        }
+        ctx.lineTo(leadEnd.x, leadEnd.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+        const isHoriz = Math.abs(ux) >= Math.abs(uy);
+        const lx = midX + (isHoriz ? 0 : 62);
+        const ly = midY + (isHoriz ? -32 : 0);
+        drawPillLabel(ctx, `${c.id} \xB7 ${c.value} \u03A9`, lx, ly, {
+          bg: "rgba(255,255,255,0.96)",
+          border: "#cbd5e1",
+          color: "#0f172a",
+          font: '600 10.5px "IBM Plex Mono", ui-monospace, monospace',
+          h: 20
+        });
+      } else if (c.type === "voltage_source" || c.type === "current_source") {
+        const r = Math.min(22, Math.max(16, len * 0.24));
+        const rimA = { x: midX - ux * r, y: midY - uy * r };
+        const rimB = { x: midX + ux * r, y: midY + uy * r };
+        ctx.save();
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = strokeW;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(rimA.x, rimA.y);
+        ctx.moveTo(rimB.x, rimB.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(midX, midY, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (c.type === "voltage_source") {
+          const plusPt = { x: midX + ux * (r * 0.45), y: midY + uy * (r * 0.45) };
+          const minusPt = { x: midX - ux * (r * 0.45), y: midY - uy * (r * 0.45) };
+          ctx.strokeStyle = "#dc2626";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(plusPt.x - 4.5, plusPt.y);
+          ctx.lineTo(plusPt.x + 4.5, plusPt.y);
+          ctx.moveTo(plusPt.x, plusPt.y - 4.5);
+          ctx.lineTo(plusPt.x, plusPt.y + 4.5);
+          ctx.stroke();
+          ctx.strokeStyle = "#0f172a";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(minusPt.x - 4.5, minusPt.y);
+          ctx.lineTo(minusPt.x + 4.5, minusPt.y);
+          ctx.stroke();
+        } else {
+          const tail = { x: midX - ux * (r * 0.56), y: midY - uy * (r * 0.56) };
+          const tip = { x: midX + ux * (r * 0.58), y: midY + uy * (r * 0.58) };
+          ctx.strokeStyle = "#0284c7";
+          ctx.lineWidth = 2.3;
+          ctx.beginPath();
+          ctx.moveTo(tail.x, tail.y);
+          ctx.lineTo(tip.x, tip.y);
+          ctx.stroke();
+          drawArrowHead(ctx, tip.x - ux * 3, tip.y - uy * 3, ux, uy, 6, "#0284c7");
+        }
+        ctx.restore();
+        const isHoriz = Math.abs(ux) >= Math.abs(uy);
+        const lx = midX + (isHoriz ? 0 : -(r + 54));
+        const ly = midY + (isHoriz ? -(r + 20) : 0);
+        const valText = c.type === "current_source" ? formatCurrent(c.value) : `${c.value} V`;
+        drawPillLabel(ctx, `${c.id} \xB7 ${valText}`, lx, ly, {
+          bg: "rgba(255,255,255,0.96)",
+          border: "#cbd5e1",
+          color: "#0f172a",
+          font: '600 10.5px "IBM Plex Mono", ui-monospace, monospace',
+          h: 20
+        });
+      } else if (c.type === "switch") {
+        const closed = c.closed !== false;
+        const gap = Math.min(len * 0.45, Math.max(28, scale * 1.4));
+        const p1 = { x: midX - ux * (gap / 2), y: midY - uy * (gap / 2) };
+        const p2 = { x: midX + ux * (gap / 2), y: midY + uy * (gap / 2) };
+        ctx.save();
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = strokeW;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.moveTo(p2.x, p2.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.strokeStyle = closed ? "#059669" : "#d97706";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        if (closed) {
+          ctx.lineTo(p2.x, p2.y);
+        } else {
+          ctx.lineTo(p2.x + nx * (gap * 0.46), p2.y + ny * (gap * 0.46));
+        }
+        ctx.stroke();
+        for (const ep of [p1, p2]) {
+          ctx.fillStyle = "#ffffff";
+          ctx.strokeStyle = "#0f172a";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(ep.x, ep.y, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+        const isHoriz = Math.abs(ux) >= Math.abs(uy);
+        drawPillLabel(
+          ctx,
+          `${c.id} \xB7 ${closed ? "ON" : "OFF"}`,
+          midX + (isHoriz ? 0 : 34),
+          midY + (isHoriz ? -26 : 0),
+          {
+            bg: closed ? "#ecfdf5" : "#fef3c7",
+            border: closed ? "#10b981" : "#f59e0b",
+            color: closed ? "#065f46" : "#92400e",
+            h: 19
+          }
+        );
+      }
+    }
+    for (const g of electrical.filter((c) => c.type === "ground")) {
+      const p = toPt(g.at);
+      const rotRad = (g.rotation || 0) * Math.PI / 180;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(rotRad);
+      ctx.strokeStyle = "#059669";
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, 14);
+      ctx.moveTo(-13, 14);
+      ctx.lineTo(13, 14);
+      ctx.moveTo(-8.5, 20);
+      ctx.lineTo(8.5, 20);
+      ctx.moveTo(-4, 26);
+      ctx.lineTo(4, 26);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const j of computeJunctions(electrical)) {
+      const p = toPt(j);
+      ctx.save();
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    if (solveResult?.ok) {
+      if (Array.isArray(solveResult.wireFlows)) {
+        for (const wf of solveResult.wireFlows) {
+          if (wf.current < 1e-9) continue;
+          const a = toPt(wf.directionFromPoint);
+          const b = toPt(wf.directionToPoint);
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const len = Math.hypot(dx, dy);
+          if (len < 42) continue;
+          drawArrowHead(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2, dx / len, dy / len, 5.5, "#0284c7");
+        }
+      }
+      for (const br of solveResult.branches || []) {
+        if (br.current < 1e-9) continue;
+        const a = toPt(br.directionFromPoint);
+        const b = toPt(br.directionToPoint);
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len;
+        const uy = dy / len;
+        const ax = a.x + ux * Math.min(26, len * 0.22);
+        const ay = a.y + uy * Math.min(26, len * 0.22);
+        drawArrowHead(ctx, ax, ay, ux, uy, 6, "#2563eb");
+        const isHoriz = Math.abs(ux) >= Math.abs(uy);
+        drawPillLabel(
+          ctx,
+          formatCurrent(br.current),
+          ax + (isHoriz ? 0 : 34),
+          ay + (isHoriz ? 18 : 0),
+          {
+            bg: "rgba(239, 246, 255, 0.96)",
+            border: "#93c5fd",
+            color: "#1d4ed8",
+            font: '600 9.5px "IBM Plex Mono", ui-monospace, monospace',
+            padX: 5,
+            h: 16,
+            radius: 4
+          }
+        );
+      }
+      for (const node of solveResult.nodes || []) {
+        if (!node.labelPoint) continue;
+        const p = toPt(node.labelPoint);
+        const isGnd = node.id === "GND";
+        drawPillLabel(
+          ctx,
+          `${node.id} \xB7 ${formatVoltage(node.voltage)}`,
+          p.x,
+          p.y + (isGnd ? -17 : -17),
+          {
+            bg: isGnd ? "#ecfdf5" : "#eff6ff",
+            border: isGnd ? "#10b981" : "#3b82f6",
+            color: isGnd ? "#065f46" : "#1e3a8a",
+            font: '700 9.5px "IBM Plex Mono", ui-monospace, monospace',
+            padX: 5,
+            h: 16,
+            radius: 8
+          }
+        );
+      }
+    }
+    ctx.save();
+    ctx.font = "500 10px Inter, -apple-system, sans-serif";
+    ctx.fillStyle = "#64748b";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("Blue arrows: conventional current flow   \xB7   Badges: node voltage", box.x + box.w - 14, box.y + box.h - 10);
+    ctx.restore();
+  }
+  function drawTableCard(ctx, rect, title, columns, rows, emptyText) {
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 10);
+    ctx.fill();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#f8fafc";
+    roundRect(ctx, rect.x + 1, rect.y + 1, rect.w - 2, rect.titleH, 9);
+    ctx.fill();
+    ctx.fillRect(rect.x + 1, rect.y + rect.titleH - 6, rect.w - 2, 7);
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.beginPath();
+    ctx.moveTo(rect.x, rect.y + rect.titleH);
+    ctx.lineTo(rect.x + rect.w, rect.y + rect.titleH);
+    ctx.stroke();
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "700 12px Inter, -apple-system, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(title.toUpperCase(), rect.x + 14, rect.y + rect.titleH / 2 + 0.5);
+    const colY = rect.y + rect.titleH;
+    ctx.fillStyle = "#f1f5f9";
+    ctx.fillRect(rect.x + 1, colY + 1, rect.w - 2, rect.headerH - 1);
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.beginPath();
+    ctx.moveTo(rect.x, colY + rect.headerH);
+    ctx.lineTo(rect.x + rect.w, colY + rect.headerH);
+    ctx.stroke();
+    let cx = rect.x + 14;
+    const colBounds = columns.map((col) => {
+      const start = cx;
+      const width = col.width;
+      cx += width;
+      return { ...col, start, width };
+    });
+    ctx.font = "600 10.5px Inter, -apple-system, sans-serif";
+    ctx.fillStyle = "#475569";
+    for (const col of colBounds) {
+      ctx.textAlign = col.align === "right" ? "right" : "left";
+      const tx = col.align === "right" ? col.start + col.width - 10 : col.start;
+      ctx.fillText(col.label.toUpperCase(), tx, colY + rect.headerH / 2 + 0.5);
+    }
+    let ry = colY + rect.headerH;
+    if (rows.length === 0) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "400 11.5px Inter, -apple-system, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(emptyText, rect.x + 14, ry + rect.rowH / 2);
+      ctx.restore();
+      return;
+    }
+    rows.forEach((row, idx) => {
+      if (idx % 2 === 1) {
+        ctx.fillStyle = "rgba(248, 250, 252, 0.9)";
+        ctx.fillRect(rect.x + 1, ry, rect.w - 2, rect.rowH);
+      }
+      if (idx > 0) {
+        ctx.strokeStyle = "#eef2f6";
+        ctx.beginPath();
+        ctx.moveTo(rect.x + 12, ry);
+        ctx.lineTo(rect.x + rect.w - 12, ry);
+        ctx.stroke();
+      }
+      colBounds.forEach((col, cIdx) => {
+        const cell = row[cIdx];
+        const cy = ry + rect.rowH / 2 + 0.5;
+        if (cell && typeof cell === "object" && cell.badge) {
+          const isGnd = cell.badge === "GND";
+          const badgeFont = '700 10.5px "IBM Plex Mono", ui-monospace, monospace';
+          ctx.save();
+          ctx.font = badgeFont;
+          const badgeW = ctx.measureText(cell.badge).width + 14;
+          ctx.restore();
+          drawPillLabel(ctx, cell.badge, col.start + badgeW / 2, cy, {
+            bg: isGnd ? "#ecfdf5" : "#eff6ff",
+            border: isGnd ? "#86efac" : "#bfdbfe",
+            color: isGnd ? "#047857" : "#1d4ed8",
+            font: badgeFont,
+            padX: 7,
+            h: 19,
+            radius: 9
+          });
+        } else {
+          ctx.textAlign = col.align === "right" ? "right" : "left";
+          const tx = col.align === "right" ? col.start + col.width - 10 : col.start;
+          ctx.font = col.mono ? '500 11.5px "IBM Plex Mono", ui-monospace, monospace' : "500 11.5px Inter, -apple-system, sans-serif";
+          ctx.fillStyle = col.color || "#0f172a";
+          ctx.fillText(String(cell ?? ""), tx, cy);
+        }
+      });
+      ry += rect.rowH;
+    });
+    ctx.restore();
+  }
+  function renderCircuitReportToCanvas({
+    components,
+    solveResult,
+    circuitName = "",
+    generatedAt = /* @__PURE__ */ new Date()
+  }) {
+    const layout = computeReportLayout(solveResult, components);
+    const canvas = document.createElement("canvas");
+    canvas.width = layout.width * REPORT_SCALE;
+    canvas.height = layout.height * REPORT_SCALE;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Could not initialize Canvas 2D context for export.");
+    }
+    ctx.scale(REPORT_SCALE, REPORT_SCALE);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(0, 0, layout.width, layout.height);
+    const { card } = layout;
+    ctx.save();
+    ctx.shadowColor = "rgba(15, 23, 42, 0.14)";
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = "#ffffff";
+    roundRect(ctx, card.x, card.y, card.w, card.h, 14);
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1;
+    roundRect(ctx, card.x, card.y, card.w, card.h, 14);
+    ctx.stroke();
+    ctx.restore();
+    const { header } = layout;
+    ctx.save();
+    roundRect(ctx, header.x, header.y, header.w, header.h, 14);
+    ctx.clip();
+    const hGrad = ctx.createLinearGradient(header.x, header.y, header.x + header.w, header.y + header.h);
+    hGrad.addColorStop(0, "#0f172a");
+    hGrad.addColorStop(1, "#1e293b");
+    ctx.fillStyle = hGrad;
+    ctx.fillRect(header.x, header.y, header.w, header.h + 14);
+    const barGrad = ctx.createLinearGradient(header.x, header.y, header.x + header.w, header.y);
+    barGrad.addColorStop(0, "#3b82f6");
+    barGrad.addColorStop(0.5, "#2563eb");
+    barGrad.addColorStop(1, "#0ea5e9");
+    ctx.fillStyle = barGrad;
+    ctx.fillRect(header.x, header.y, header.w, 4.5);
+    ctx.restore();
+    drawBrandLogo(ctx, header.x + 28, header.y + 25, 44);
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "700 22px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("Circuits Hub", header.x + 86, header.y + 24);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "500 12px Inter, -apple-system, sans-serif";
+    ctx.fillText("DC Circuit Schematic & Nodal Analysis Report", header.x + 86, header.y + 52);
+    ctx.restore();
+    const timestamp = formatReportTimestamp(generatedAt);
+    const titleLabel = String(circuitName || "").trim() || "DC Circuit Analysis";
+    ctx.save();
+    ctx.textAlign = "right";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "600 14px Inter, -apple-system, sans-serif";
+    ctx.fillText(titleLabel, header.x + header.w - 28, header.y + 26);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = '500 11px "IBM Plex Mono", ui-monospace, monospace';
+    ctx.fillText(timestamp, header.x + header.w - 28, header.y + 51);
+    ctx.restore();
+    if (solveResult?.ok) {
+      ctx.save();
+      ctx.font = '500 11px "IBM Plex Mono", ui-monospace, monospace';
+      const tsWidth = ctx.measureText(timestamp).width;
+      ctx.restore();
+      drawPillLabel(ctx, "\u25CF SOLVED", header.x + header.w - 28 - tsWidth - 14 - 38, header.y + 57, {
+        bg: "rgba(16, 185, 129, 0.18)",
+        border: "rgba(52, 211, 153, 0.55)",
+        color: "#6ee7b7",
+        font: '700 9.5px "IBM Plex Mono", ui-monospace, monospace',
+        padX: 8,
+        h: 18,
+        radius: 9
+      });
+    }
+    ctx.save();
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "700 12px Inter, -apple-system, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("CIRCUIT SCHEMATIC", layout.schematic.x, layout.schematic.y + 12);
+    ctx.fillStyle = "#64748b";
+    ctx.font = "500 11px Inter, -apple-system, sans-serif";
+    ctx.textAlign = "right";
+    const itemCount = (components || []).filter((c) => c && c.type !== "dmm").length;
+    ctx.fillText(
+      `${itemCount} circuit component${itemCount === 1 ? "" : "s"}`,
+      layout.schematic.x + layout.schematic.w,
+      layout.schematic.y + 12
+    );
+    ctx.restore();
+    drawExportSchematic(
+      ctx,
+      {
+        x: layout.schematic.x,
+        y: layout.schematic.boxY,
+        w: layout.schematic.w,
+        h: layout.schematic.boxH
+      },
+      components,
+      solveResult,
+      layout.bounds
+    );
+    const nodes = solveResult?.ok ? solveResult.nodes || [] : [];
+    const branches = solveResult?.ok ? solveResult.branches || [] : [];
+    const resistors = branches.filter((b) => b.type === "resistor");
+    const maxCurrent = branches.reduce((m, b) => Math.max(m, b.current || 0), 0);
+    const totalPower = resistors.length > 0 ? resistors.reduce((s, b) => s + (b.power || 0), 0) : branches.filter((b) => b.type === "voltage_source" || b.type === "current_source").reduce((s, b) => s + (b.power || 0), 0);
+    const kpis = [
+      { label: "NODES", value: String(nodes.length), accent: "#2563eb" },
+      { label: "BRANCHES", value: String(branches.length), accent: "#0284c7" },
+      { label: "MAX CURRENT", value: formatCurrent(maxCurrent), accent: "#059669" },
+      { label: "TOTAL POWER", value: formatPower(totalPower), accent: "#7c3aed" }
+    ];
+    const kGap = 14;
+    const kW = (layout.kpi.w - kGap * 3) / 4;
+    kpis.forEach((k, i) => {
+      const kx = layout.kpi.x + i * (kW + kGap);
+      ctx.save();
+      ctx.fillStyle = "#f8fafc";
+      roundRect(ctx, kx, layout.kpi.y, kW, layout.kpi.h, 10);
+      ctx.fill();
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = k.accent;
+      roundRect(ctx, kx, layout.kpi.y + 14, 3.5, layout.kpi.h - 28, 2);
+      ctx.fill();
+      ctx.fillStyle = "#64748b";
+      ctx.font = "600 10px Inter, -apple-system, sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(k.label, kx + 16, layout.kpi.y + 14);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = '700 18px "IBM Plex Mono", ui-monospace, monospace';
+      ctx.fillText(k.value, kx + 16, layout.kpi.y + 33);
+      ctx.restore();
+    });
+    const nInnerW = layout.nodesTable.w - 28;
+    drawTableCard(
+      ctx,
+      layout.nodesTable,
+      "Node Voltages",
+      [
+        { label: "Node", width: Math.round(nInnerW * 0.45) },
+        { label: "Voltage", width: nInnerW - Math.round(nInnerW * 0.45), align: "right", mono: true }
+      ],
+      nodes.map((n) => [{ badge: n.id }, formatVoltage(n.voltage)]),
+      "No solved nodes."
+    );
+    const rInnerW = layout.resistorsTable.w - 28;
+    const rCol1 = Math.round(rInnerW * 0.17);
+    const rCol2 = Math.round(rInnerW * 0.25);
+    const rCol3 = Math.round(rInnerW * 0.2);
+    const rCol4 = Math.round(rInnerW * 0.2);
+    const rCol5 = rInnerW - rCol1 - rCol2 - rCol3 - rCol4;
+    drawTableCard(
+      ctx,
+      layout.resistorsTable,
+      "Resistor Voltages",
+      [
+        { label: "Resistor", width: rCol1, mono: true },
+        { label: "Across", width: rCol2, mono: true, color: "#334155" },
+        { label: "Value", width: rCol3, align: "right", mono: true, color: "#475569" },
+        { label: "Voltage", width: rCol4, align: "right", mono: true },
+        { label: "Power", width: rCol5, align: "right", mono: true, color: "#475569" }
+      ],
+      resistors.map((b) => [
+        b.id,
+        `${b.directionFromNode} \u2192 ${b.directionToNode}`,
+        `${b.value} \u03A9`,
+        formatVoltage(b.voltage),
+        formatPower(b.power)
+      ]),
+      "No resistors in circuit."
+    );
+    const typeName = {
+      voltage_source: "DC Voltage Source",
+      current_source: "DC Current Source",
+      resistor: "Resistor"
+    };
+    const bInnerW = layout.branchTable.w - 28;
+    const b1 = Math.round(bInnerW * 0.11);
+    const b2 = Math.round(bInnerW * 0.22);
+    const b3 = Math.round(bInnerW * 0.19);
+    const b4 = Math.round(bInnerW * 0.16);
+    const b5 = Math.round(bInnerW * 0.16);
+    const b6 = bInnerW - b1 - b2 - b3 - b4 - b5;
+    drawTableCard(
+      ctx,
+      layout.branchTable,
+      "Branch Currents",
+      [
+        { label: "Branch", width: b1, mono: true },
+        { label: "Component Type", width: b2, color: "#475569" },
+        { label: "Direction", width: b3, mono: true, color: "#334155" },
+        { label: "Voltage", width: b4, align: "right", mono: true },
+        { label: "Current", width: b5, align: "right", mono: true, color: "#1d4ed8" },
+        { label: "Power", width: b6, align: "right", mono: true, color: "#475569" }
+      ],
+      branches.map((b) => [
+        b.id,
+        typeName[b.type] || b.type,
+        `${b.directionFromNode} \u2192 ${b.directionToNode}`,
+        formatVoltage(b.voltage),
+        formatCurrent(b.current),
+        formatPower(b.power)
+      ]),
+      "No solved branches."
+    );
+    if (layout.summaryBox) {
+      const sb = layout.summaryBox;
+      ctx.save();
+      ctx.fillStyle = "#0f172a";
+      roundRect(ctx, sb.x, sb.y, sb.w, sb.h, 10);
+      ctx.fill();
+      ctx.fillStyle = "#1e293b";
+      roundRect(ctx, sb.x, sb.y, sb.w, sb.titleH, 10);
+      ctx.fill();
+      ctx.fillRect(sb.x, sb.y + sb.titleH - 6, sb.w, 6);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "700 11px Inter, -apple-system, sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText("PRINTED OUTPUT SUMMARY", sb.x + 16, sb.y + sb.titleH / 2 + 0.5);
+      ctx.fillStyle = "#86efac";
+      ctx.font = '400 11.5px "IBM Plex Mono", ui-monospace, monospace';
+      ctx.textBaseline = "top";
+      let sy = sb.y + sb.titleH + 14;
+      for (const line of layout.summaryLines) {
+        ctx.fillText(line, sb.x + 16, sy);
+        sy += sb.lineH;
+      }
+      ctx.restore();
+    }
+    const f = layout.footer;
+    ctx.save();
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(f.x + 28, f.y);
+    ctx.lineTo(f.x + f.w - 28, f.y);
+    ctx.stroke();
+    drawBrandLogo(ctx, f.x + 28, f.y + 14, 20);
+    ctx.fillStyle = "#475569";
+    ctx.font = "600 11px Inter, -apple-system, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Circuits Hub \xB7 Modified Nodal Analysis Report", f.x + 56, f.y + 24);
+    ctx.fillStyle = "#64748b";
+    ctx.font = '500 10.5px "IBM Plex Mono", ui-monospace, monospace';
+    ctx.textAlign = "right";
+    ctx.fillText(`Generated ${timestamp} \xB7 Verified Results`, f.x + f.w - 28, f.y + 24);
+    ctx.restore();
+    const wmEndY = layout.summaryBox ? layout.summaryBox.y - 4 : f.y;
+    drawTiledWatermark(ctx, card, header.y + header.h + 2, wmEndY);
+    return { canvas, layout };
+  }
+  function exportCircuitReportPng({
+    components,
+    solveResult,
+    circuitName = "",
+    generatedAt = /* @__PURE__ */ new Date()
+  }) {
+    const filename = buildReportFilename(circuitName, generatedAt);
+    const { canvas, layout } = renderCircuitReportToCanvas({
+      components,
+      solveResult,
+      circuitName,
+      generatedAt
+    });
+    const triggerDownload = (href) => {
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    };
+    if (typeof canvas.toBlob === "function") {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          triggerDownload(canvas.toDataURL("image/png"));
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        triggerDownload(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }, "image/png");
+    } else {
+      triggerDownload(canvas.toDataURL("image/png"));
+    }
+    return { filename, width: canvas.width, height: canvas.height, layout };
+  }
+
   // src/main.js
   function createParallelPreset() {
     return [
@@ -3333,6 +4749,7 @@
   var flowToggleBtn = document.getElementById("flow-toggle-btn");
   var undoBtn = document.getElementById("undo-btn");
   var redoBtn = document.getElementById("redo-btn");
+  var rotateBtn = document.getElementById("rotate-btn");
   var deleteAllBtn = document.getElementById("delete-all-btn");
   var inspectorEmpty = document.getElementById("inspector-empty");
   var inspectorForm = document.getElementById("inspector-form");
@@ -3343,6 +4760,7 @@
   var inspValueLabel = document.getElementById("insp-value-label");
   var inspValueInput = document.getElementById("insp-value");
   var inspUnit = document.getElementById("insp-unit");
+  var inspRotateBtn = document.getElementById("insp-rotate-btn");
   var inspFlipBtn = document.getElementById("insp-flip-btn");
   var inspSwitchBtn = document.getElementById("insp-switch-btn");
   var inspDeleteBtn = document.getElementById("insp-delete-btn");
@@ -3368,6 +4786,8 @@
   var branchesTbody = document.getElementById("branches-tbody");
   var printedOutput = document.getElementById("printed-output");
   var copyOutputBtn = document.getElementById("copy-output-btn");
+  var exportReportBtn = document.getElementById("export-report-btn");
+  var exportReportText = document.getElementById("export-report-text");
   var dmmPanel = document.getElementById("dmm-panel");
   var dmmCloseBtn = document.getElementById("dmm-close-btn");
   var dmmModeButtons = Array.from(document.querySelectorAll(".dmm-mode-btn"));
@@ -3693,7 +5113,9 @@
     renderSchematic(svg, getRenderState());
   }
   function removeComponent(id) {
-    state.components = state.components.filter((c) => c.id !== id);
+    state.components = state.components.filter(
+      (c) => c.id !== id && c.autoRotateFor !== id
+    );
     if (state.selectedId === id) {
       state.selectedId = null;
     }
@@ -3705,6 +5127,38 @@
     }
     invalidateResults();
     commitHistory();
+    updateUI();
+  }
+  function rotateSelectedComponent() {
+    if (!state.selectedId) return;
+    const target = state.components.find((c) => c.id === state.selectedId);
+    if (!target || target.type === "dmm") return;
+    flushPendingValueCommit();
+    hideCompPopover();
+    const beforeSnapshot = getSnapshot();
+    const wasRunning = isCircuitRunning();
+    const res = rotateComponentKeepingConnections(state.components, state.selectedId);
+    if (!res.ok) {
+      errorBanner.hidden = false;
+      errorBanner.textContent = res.error;
+      return;
+    }
+    state.components = res.components;
+    markModified();
+    commitHistory(beforeSnapshot);
+    if (wasRunning) {
+      state.solveResult = solveCircuit(state.components);
+      state.stopped = false;
+      state.dmmHold = false;
+      state.dmmHeldMeasurement = null;
+      if (isCircuitRunning() && hasAttachedProbes(getEffectiveDmmState())) {
+        triggerDmmSettle();
+      } else {
+        cancelDmmSettle();
+      }
+    } else {
+      invalidateResults();
+    }
     updateUI();
   }
   function placeTwoTerminal(type, from, to) {
@@ -3839,6 +5293,10 @@
   }
   function updateInspector() {
     const comp = state.components.find((c) => c.id === state.selectedId);
+    const canRotate = Boolean(comp && comp.type !== "dmm");
+    if (rotateBtn) {
+      rotateBtn.disabled = !canRotate;
+    }
     if (!comp) {
       inspectorEmpty.hidden = false;
       inspectorForm.hidden = true;
@@ -3846,6 +5304,9 @@
     }
     inspectorEmpty.hidden = true;
     inspectorForm.hidden = false;
+    if (inspRotateBtn) {
+      inspRotateBtn.hidden = !canRotate;
+    }
     inspId.textContent = comp.id;
     const typeNames = {
       voltage_source: "DC Voltage Source",
@@ -4548,10 +6009,27 @@
     const oldFrom = comp.from;
     comp.from = comp.to;
     comp.to = oldFrom;
+    if (comp.rotAnchors) {
+      const oldAnchorFrom = comp.rotAnchors.from;
+      comp.rotAnchors.from = comp.rotAnchors.to;
+      comp.rotAnchors.to = oldAnchorFrom;
+      state.components = state.components.map((c) => {
+        if (c.autoRotateFor !== comp.id) return c;
+        if (c.autoRotateRole === "F") return { ...c, autoRotateRole: "T" };
+        if (c.autoRotateRole === "T") return { ...c, autoRotateRole: "F" };
+        return c;
+      });
+    }
     invalidateResults();
     commitHistory();
     updateUI();
   });
+  if (inspRotateBtn) {
+    inspRotateBtn.addEventListener("click", rotateSelectedComponent);
+  }
+  if (rotateBtn) {
+    rotateBtn.addEventListener("click", rotateSelectedComponent);
+  }
   if (inspSwitchBtn) {
     inspSwitchBtn.addEventListener("click", () => {
       if (state.selectedId) {
@@ -4580,6 +6058,46 @@
       sel.addRange(range);
     }
   });
+  var exportResetTimer = null;
+  if (exportReportBtn) {
+    exportReportBtn.addEventListener("click", () => {
+      const electricalCount = state.components.filter((c) => c && c.type !== "dmm").length;
+      if (electricalCount === 0) {
+        errorBanner.hidden = false;
+        errorBanner.textContent = "Add circuit components before saving a PNG report.";
+        return;
+      }
+      let solved = state.solveResult;
+      if (!solved || !solved.ok) {
+        runAnalysis();
+        solved = state.solveResult;
+      }
+      if (!solved || !solved.ok) {
+        errorBanner.hidden = false;
+        errorBanner.textContent = solved?.error || "Fix circuit errors before saving a PNG report.";
+        return;
+      }
+      const activeSave = state.savedCircuits.find((c) => c.id === state.activeSaveId);
+      const circuitName = activeSave?.name || saveNameInput?.value.trim() || "DC Circuit Report";
+      try {
+        exportCircuitReportPng({
+          components: state.components,
+          solveResult: solved,
+          circuitName
+        });
+        exportReportBtn.classList.add("is-saved");
+        if (exportReportText) exportReportText.textContent = "Saved";
+        clearTimeout(exportResetTimer);
+        exportResetTimer = setTimeout(() => {
+          exportReportBtn.classList.remove("is-saved");
+          if (exportReportText) exportReportText.textContent = "Save PNG";
+        }, 1700);
+      } catch (err) {
+        errorBanner.hidden = false;
+        errorBanner.textContent = err?.message || "Unable to generate PNG report image.";
+      }
+    });
+  }
   function setDmmMode(mode) {
     if (!DIAL_ORDER.includes(mode)) return;
     const changed = state.dmm.mode !== mode;
@@ -5349,9 +6867,10 @@
           const hasMoved = moved.type === "ground" || moved.type === "dmm" ? !pointsEqual(moved.at, current.at) : !pointsEqual(moved.from, current.from) || !pointsEqual(moved.to, current.to);
           if (hasMoved) {
             dragState.moved = true;
-            state.components = state.components.map(
-              (c) => c.id === dragState.compId ? moved : c
-            );
+            const detached = { ...moved };
+            delete detached.rotAnchors;
+            delete detached.rotStep;
+            state.components = state.components.filter((c) => c.autoRotateFor !== dragState.compId).map((c) => c.id === dragState.compId ? detached : c);
             state.hoverNode = null;
             invalidateResults();
             updateInspector();
@@ -5662,6 +7181,13 @@
         setTool("select");
       } else if (state.selectedId) {
         selectComponent(null);
+      }
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "r") {
+      if (state.selectedId) {
+        e.preventDefault();
+        rotateSelectedComponent();
       }
       return;
     }

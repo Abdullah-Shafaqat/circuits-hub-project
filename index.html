@@ -89,6 +89,20 @@
               Dark
             </button>
           </div>
+          <button
+            type="button"
+            class="btn-export"
+            id="export-report-btn"
+            title="Save circuit schematic & all results to your PC as a PNG image"
+            aria-label="Save circuit and results as PNG image"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+            <span id="export-report-text">Save PNG</span>
+          </button>
           <button type="button" class="btn-stop" id="stop-btn" disabled>
             <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
               <rect x="2" y="2" width="8" height="8" rx="1.5" />
@@ -271,6 +285,14 @@
                 </button>
                 <button
                   type="button"
+                  id="insp-rotate-btn"
+                  class="btn-secondary"
+                  title="Rotate selected component 90° clockwise (R)"
+                >
+                  Rotate 90° (R)
+                </button>
+                <button
+                  type="button"
                   id="insp-flip-btn"
                   class="btn-secondary"
                   hidden
@@ -369,6 +391,20 @@
                 </button>
                 <button
                   type="button"
+                  id="rotate-btn"
+                  class="toolbar-action-btn"
+                  title="Rotate selected component 90° (R)"
+                  aria-label="Rotate selected component"
+                  disabled
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                    <path d="M21 3v6h-6" />
+                  </svg>
+                  <span>Rotate</span>
+                </button>
+                <button
+                  type="button"
                   id="delete-all-btn"
                   class="toolbar-action-btn toolbar-danger-btn"
                   title="Delete all components"
@@ -460,7 +496,7 @@
             </div>
 
             <div class="canvas-legend" aria-label="Grid interaction shortcuts">
-              Drag item to move | Click to edit | Right-click to delete | Drag empty grid to pan | Scroll to zoom
+              Drag item to move | R to rotate | Click to edit | Right-click to delete | Drag empty grid to pan | Scroll to zoom
             </div>
 
             <div

@@ -26,13 +26,13 @@ website address:https://abdullah-shafaqat.github.io./circuits-hub-project/
   - **DMM:** Opens the live Digital Multimeter panel or drops an inline DMM readout marker on the grid.
   - **Delete:** Single-click removal (or right-click any component on the grid at any time).
 - **Smart Terminal Snapping:** Clicking near the side or lead of an existing resistor, voltage source, current source, switch, wire, or ground automatically snaps to its nearest electrical terminal so wiring starts cleanly without misclicks.
-- **Drag-to-Move & Undo/Redo:** Drag any placed component to reposition it across the infinite grid, with a 60-step **Undo / Redo** stack (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`, or `Ctrl/Cmd+Shift+Z`) and **Delete All**.
+- **Drag-to-Move, Rotate 90° (`R`) & Undo/Redo:** Drag any placed component to reposition it across the infinite grid, or press **`R`** (or click **Rotate** in the toolbar / **Rotate 90° (R)** in **Component Properties**) to rotate a component 90° clockwise while keeping all electrical connections intact via automatic collision-free bridge wires (4 presses restore the exact original layout with zero drift). Includes a 60-step **Undo / Redo** stack (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`, or `Ctrl/Cmd+Shift+Z`) and **Delete All**.
 
 ### 3. Modified Nodal Analysis (MNA) Solver & Simulation
 - **Run & Stop Simulation:** Press **Run** to solve node voltages, resistor voltage drops, branch currents, and power dissipation using Modified Nodal Analysis with union-find net collapsing and Gaussian elimination with partial pivoting (`src/solver.js`). Press **Stop** to halt active simulation overlays while keeping your schematic intact.
 - **Open-Switch Isolation Handling:** When an open SPST switch breaks a branch's path to `GND`, the solver automatically stabilizes the isolated island with a high-impedance bleed conductance so open-circuited loops solve cleanly to `0.0000 A` instead of throwing a false missing-ground error.
 - **Wire & Switch Current Flow (KCL):** Solves a per-node conductor Laplacian using Kirchhoff's Current Law to determine exact current magnitude and direction along every wire segment and closed switch.
-- **Animated Current Streams:** Displays animated flow pulses and directional current chevrons along energized wires and branches (toggleable via **Current Flow**).
+- **Animated Current Dots:** Displays smooth, glowing circular current dots and directional chevrons traveling in the exact direction of conventional current flow (toggleable via **Current Flow**). Dot speed scales monotonically with current magnitude at a constant world pixels-per-second rate so higher-current branches visibly outrun lower-current ones, and persistent SVG layering keeps dot animations uninterrupted while moving the cursor, panning, or zooming.
 - **Clutter-Free Hover Inspection:**
   - Hovering over any connected grid node opens a floating popup showing its node ID, exact voltage, and coordinates (e.g., `N2 · 6.000 V (20, 8)`).
   - Hovering over any component opens a live electrical inspector card with its value, voltage drop, current, flow direction, and power (`mW` / `W`).
@@ -50,9 +50,10 @@ website address:https://abdullah-shafaqat.github.io./circuits-hub-project/
   - Simulates a `1 second` (`1000 ms`) settling fluctuation whenever probes connect or the circuit begins running before locking onto the exact reading.
   - Includes **HOLD** (freeze current reading), **Swap (`⇄`)** (reverse probe polarity), **BR** (cycle component branches), and **CLR** (disconnect probes).
 
-### 5. Theme & Workspace Persistence
+### 5. Theme, Workspace Persistence & Branded PNG Report Export
 - **Light & Dark Themes:** Top-right **Light / Dark** toggle switch persisted across browser sessions in `localStorage`.
 - **Save & Update Circuits:** Save named circuits to browser `localStorage`, track unsaved edits with an indicator, update existing saved circuits in place, reload saved schematics with their probe positions, or delete old entries.
+- **Save Circuit & Results as PNG (`Save PNG`):** One-click download of a crisp 2× Retina (`2240 px` wide) engineering report PNG (`src/exportReport.js`) containing **only the circuit schematic and all analysis results** (auto-solving first if needed). Includes the **Circuits Hub** logo in the top-left corner, subtle tiled & schematic watermarks, tightly framed schematic annotations (node voltage pills + current arrows), summary KPI cards, **Node Voltages**, **Resistor Voltages**, **Branch Currents**, and verbatim **Printed Output Summary** tables. Works completely offline and on `file://`.
 
 ---
 
@@ -66,12 +67,13 @@ website address:https://abdullah-shafaqat.github.io./circuits-hub-project/
 │   ├── main.js           # Application state, pointer/drag/pan/zoom interactions, DMM & UI wiring
 │   ├── solver.js         # Modified Nodal Analysis (MNA) solver, KCL wire/switch flows & inspection
 │   ├── dmm.js            # DMM measurements (V / A / Ω), equivalent resistance matrix & 1s settling
-│   ├── renderer.js       # SVG infinite grid pattern, schematic symbols, current animations & probes
+│   ├── renderer.js       # Persistent-layer SVG infinite grid, symbols, animated current dots & probes
+│   ├── exportReport.js   # 2× Retina Canvas 2D PNG report exporter (logo, watermarks, circuit & results)
 │   ├── viewport.js       # Camera viewBox math, world/grid transforms & smart terminal snapping
 │   ├── history.js        # Immutable 60-step Undo / Redo state snapshot stack
 │   ├── storage.js        # localStorage persistence with try/catch in-memory fallback for restricted file://
 │   ├── styles.css        # Light & Dark theme styling, DMM instrument visuals & responsive layout
-│   └── *.test.js         # Unit tests covering solver, DMM, viewport, history & storage
+│   └── *.test.js         # 35 unit tests covering solver, rotation, dots, DMM, exporter, viewport, history & storage
 ├── vite.config.ts        # Vite config with relative base ('./') and automatic standalone app.js bundling
 ├── package.json          # Vite dev/build scripts & dependencies
 └── tsconfig.json         # TypeScript / type-check configuration (`tsc --noEmit`)
@@ -86,6 +88,8 @@ website address:https://abdullah-shafaqat.github.io./circuits-hub-project/
 | Place two-terminal component (`DC Source`, `Current Source`, `Resistor`, `Wire`, `Switch`) | Select tool, then click start node and end node (or drag from start to end) |
 | Toggle SPST Switch (`ON` / `OFF`) | Click the switch on the grid, or click **Turn Switch ON / OFF** in Properties |
 | Move component | Drag component in Select mode |
+| Rotate selected component (90° CW, keeping connections) | Press **`R`**, click toolbar **Rotate**, or click **Rotate 90° (R)** in Properties |
+| Save circuit & all results as PNG report | Click **Save PNG** in the top header bar |
 | Delete component | Right-click component on grid, select & press `Delete`/`Backspace`, or use **Delete** tool |
 | Pan infinite grid | Drag empty canvas, hold `Space` + drag, or middle-mouse drag |
 | Zoom grid | Mouse wheel (cursor-centered) or toolbar `−` / `100%` / `+` buttons |
@@ -115,8 +119,8 @@ npm run dev
 ### Build, Lint & Unit Tests
 
 ```bash
-# Run all unit tests (solver, DMM, viewport, history, storage)
-npx tsx --test src/solver.test.js src/dmm.test.js src/viewport.test.js src/history.test.js src/storage.test.js
+# Run all 35 unit tests (solver, DMM, renderer, exporter, viewport, history, storage)
+node --test src/*.test.js
 
 # Type-check / lint
 npm run lint
@@ -162,6 +166,11 @@ Every prompt given from the start of the project is listed below (edited for cla
 | 23 | Update Series Example to `12 V` with two `1 kΩ` resistors for a one-click `6 mA` check | **Worked** | None | Updated `createStarterCircuit()` (`V1 = 12 V`, `R1 = 1000 Ω`, `R2 = 1000 Ω`), popover defaults, and tests. Verified `N1 = 12.000 V`, `N2 = 6.000 V`, `6.00 mA` with 0 console errors. |
 | 24 | Add a DC **Current Source** option | **Worked** | None | Added `current_source` (`I1`, default `0.01 A` / `10.00 mA`) tool, circle-and-arrow SVG symbol (Light/Dark themes), MNA RHS stamping, **Current (A)** & **Flip Direction (→)** inspector controls, hover inspection, terminal snapping, and DMM support (`Ω` treats it as open). **Verification:** 28/28 unit tests, build, lint, and Light/Dark browser checks pass with 0 console errors. |
 | 25 | Update `PROMPTS.md` and `README.md` | **Worked** | None | Synced both documentation files with the Current Source, `12 V` / `1 kΩ` Series Example, and latest prompt log. |
+| 26 | Add Rotate 90° command (`R`) keeping all electrical connections intact | **Worked** | Rotating long components 180° initially hit original anchors; test assumed fixed `N1` ordering; hover popover stayed open after pressing `R` | Added `rotateComponentKeepingConnections()` in `src/solver.js` with L/U bridge wire routing, inward shrink/perpendicular shift candidates, zero-drift `rotAnchors`/`rotStep`, toolbar **Rotate** & inspector buttons, shortcut `R`, and `hideCompPopover()`. Verified across `90°`/`180°`/`270°`/`360°`. |
+| 27 | Add animated current dots moving in flow direction and faster for higher current | **Worked** | Older dashed overlay normalized speed to `maxCurrent`, hiding single-loop speed changes and lacking crisp circular dots | Added monotonic speed/duration helpers (`computeCurrentDotSpeed` / `computeCurrentDotDuration`) and dual-layer glowing circular dots in `src/renderer.js` & `src/styles.css` (constant px/s world speed, stopping at source rims, Light/Dark themes, `0` dots below `1e-9 A`). |
+| 28 | Fix stuck/stuttering current-flow animation when moving the cursor anywhere on the canvas | **Fixed** | `renderSchematic()` cleared `svg.innerHTML = ''` on every hover update, destroying/recreating dot nodes and restarting CSS animations | Kept all 7 top-level SVG layer `<g>` nodes permanently mounted and added `buildSolvedOverlayKey()` so `.solved-overlay` stays untouched during hover, pan, and zoom. Verified bit-for-bit identical animation `startTime` in Playwright and added `src/renderer.test.js`. |
+| 29 | Add **Save PNG** to download only the circuit and all results as a professional image with top-left app logo and watermark | **Worked** | First click handler hit a stale `updateRunStopControls()` call (fixed to reuse `runAnalysis()`); initial Parallel PNG review spotted slight label crowding (`R2`, `GND` vs `180.00 mA`) and watermarks hidden behind white cards | Added `src/exportReport.js`, `src/exportReport.test.js`, and header **Save PNG** button. Renders a crisp 2× Retina (`2240 px` wide) Canvas 2D PNG with top-left **Circuits Hub** logo, tiled & centered watermarks, clean annotated schematic (`GND` placed below ground bars), KPI strip, full tables, and printed summary. **Verification:** 35/35 unit tests, build, lint, and full-page Playwright PNG inspection pass with 0 console errors. |
+| 30 | Update `PROMPTS.md` and `README.md` with all prompts, issues, and results from start to present | **Worked** | None | Updated both docs with entries through Rotate 90°, animated current dots, hover animation fix, and branded PNG report export. |
 
 ### Known Limitations & What to Keep in Mind
 - **Opening `index.html` locally (`file://`):** `index.html` cannot load alone as a single orphaned file—keep **`app.js`** and the **`src/`** folder right next to it in the same directory (or serve the **`dist/`** folder, which includes `dist/index.html`, `dist/app.js`, and `dist/assets/`).

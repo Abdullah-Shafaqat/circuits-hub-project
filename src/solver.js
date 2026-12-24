@@ -1222,3 +1222,362 @@ export function translateComponent(comp, dx, dy) {
     to: { x: comp.to.x + stepX, y: comp.to.y + stepY },
   };
 }
+
+function buildPolylinePoints(waypoints) {
+  const deduped = [];
+  for (const wp of waypoints) {
+    if (deduped.length === 0 || !pointsEqual(deduped[deduped.length - 1], wp)) {
+      deduped.push({ x: wp.x, y: wp.y });
+    }
+  }
+  const allPts = [];
+  for (let i = 0; i < deduped.length - 1; i++) {
+    const seg = getSegmentPoints(deduped[i], deduped[i + 1]);
+    for (let j = 0; j < seg.length; j++) {
+      if (i > 0 && j === 0) continue;
+      allPts.push(seg[j]);
+    }
+  }
+  return { waypoints: deduped, points: allPts };
+}
+
+function buildOtherNetUnionFind(others) {
+  const ptKeys = new Set();
+  const addPt = (pt) => {
+    ptKeys.add(pointKey(pt));
+  };
+  for (const c of others) {
+    if (c.type === 'dmm') continue;
+    if (c.type === 'ground') {
+      addPt(c.at);
+    } else if (c.type === 'wire') {
+      for (const p of getSegmentPoints(c.from, c.to)) addPt(p);
+    } else {
+      addPt(c.from);
+      addPt(c.to);
+    }
+  }
+  const uf = new UnionFind(ptKeys);
+  const grounds = others.filter((c) => c.type === 'ground');
+  for (const c of others) {
+    if (c.type === 'wire') {
+      const seg = getSegmentPoints(c.from, c.to);
+      for (let i = 1; i < seg.length; i++) {
+        uf.union(pointKey(seg[0]), pointKey(seg[i]));
+      }
+    } else if (c.type === 'switch' && c.closed !== false) {
+      uf.union(pointKey(c.from), pointKey(c.to));
+    }
+  }
+  if (grounds.length > 1) {
+    const g0 = pointKey(grounds[0].at);
+    for (let i = 1; i < grounds.length; i++) {
+      uf.union(g0, pointKey(grounds[i].at));
+    }
+  }
+  return { ptKeys, uf };
+}
+
+function collectForbiddenPoints(others, uf, allowedRoot, compBodyKeys, extraBlockedKeys = null) {
+  const forbidden = new Set();
+  for (const k of compBodyKeys) forbidden.add(k);
+  if (extraBlockedKeys) {
+    for (const k of extraBlockedKeys) forbidden.add(k);
+  }
+  for (const c of others) {
+    if (c.type === 'dmm') continue;
+    const pts =
+      c.type === 'ground'
+        ? [c.at]
+        : c.type === 'wire'
+          ? getSegmentPoints(c.from, c.to)
+          : [c.from, c.to];
+    for (const p of pts) {
+      const k = pointKey(p);
+      if (allowedRoot && uf.parent.has(k) && uf.find(k) === allowedRoot) {
+        continue;
+      }
+      forbidden.add(k);
+    }
+  }
+  return forbidden;
+}
+
+function findBridgeWaypoints(start, end, forbiddenSet) {
+  if (pointsEqual(start, end)) return [];
+  const startKey = pointKey(start);
+  const endKey = pointKey(end);
+  const isRouteClear = (wps) => {
+    const poly = buildPolylinePoints(wps);
+    for (const p of poly.points) {
+      const k = pointKey(p);
+      if (k !== startKey && k !== endKey && forbiddenSet.has(k)) {
+        return false;
+      }
+    }
+    return poly;
+  };
+
+  const candidates = [
+    // Clean right-angle L-routes first
+    [start, { x: start.x, y: end.y }, end],
+    [start, { x: end.x, y: start.y }, end],
+    // Direct straight line fallback
+    [start, end],
+  ];
+
+  // U-shaped bypass offsets (prefer ±2..±3 first to clear component bodies and circles cleanly)
+  const offsets = [2, -2, 3, -3, 1, -1, 4, -4, 5, -5, 6, -6];
+  const isHoriz = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+  for (const off of offsets) {
+    if (isHoriz) {
+      candidates.push([start, { x: start.x, y: start.y + off }, { x: end.x, y: start.y + off }, end]);
+      candidates.push([start, { x: start.x, y: end.y + off }, { x: end.x, y: end.y + off }, end]);
+    } else {
+      candidates.push([start, { x: start.x + off, y: start.y }, { x: start.x + off, y: end.y }, end]);
+      candidates.push([start, { x: end.x + off, y: start.y }, { x: end.x + off, y: end.y }, end]);
+    }
+  }
+
+  for (const wps of candidates) {
+    const clear = isRouteClear(wps);
+    if (clear) return clear;
+  }
+  return null;
+}
+
+/**
+ * Rotates a component 90° clockwise around its midpoint while preserving
+ * all existing electrical connections via collision-free bridge wires.
+ */
+export function rotateComponentKeepingConnections(components, compId) {
+  if (!Array.isArray(components) || !compId) {
+    return { ok: false, error: 'Select a component to rotate.', components };
+  }
+  const target = components.find((c) => c.id === compId);
+  if (!target) {
+    return { ok: false, error: 'Selected component was not found.', components };
+  }
+  if (target.type === 'dmm') {
+    return { ok: false, error: 'Digital Multimeter stays upright.', components };
+  }
+
+  // Ground rotates visually around its anchored terminal node
+  if (target.type === 'ground') {
+    const nextRotation = ((target.rotation || 0) + 90) % 360;
+    const rotated = { ...target, rotation: nextRotation };
+    return {
+      ok: true,
+      rotated,
+      components: components.map((c) => (c.id === compId ? rotated : c)),
+    };
+  }
+
+  // Separate previous auto-generated bridge wires for this component
+  const others = components.filter(
+    (c) => c.id !== compId && c.autoRotateFor !== compId
+  );
+
+  // Use stored original anchors & rotation step so 4 presses return with zero rounding drift
+  const anchorFrom = target.rotAnchors?.from
+    ? { ...target.rotAnchors.from }
+    : { ...target.from };
+  const anchorTo = target.rotAnchors?.to
+    ? { ...target.rotAnchors.to }
+    : { ...target.to };
+  const nextStep = ((target.rotStep || 0) + 1) % 4;
+
+  const cx = (anchorFrom.x + anchorTo.x) / 2;
+  const cy = (anchorFrom.y + anchorTo.y) / 2;
+  const origDx = anchorTo.x - anchorFrom.x;
+  const origDy = anchorTo.y - anchorFrom.y;
+
+  let rdx = origDx;
+  let rdy = origDy;
+  if (nextStep === 1) {
+    rdx = -origDy;
+    rdy = origDx;
+  } else if (nextStep === 2) {
+    rdx = -origDx;
+    rdy = -origDy;
+  } else if (nextStep === 3) {
+    rdx = origDy;
+    rdy = -origDx;
+  }
+
+  const newFrom =
+    nextStep === 0
+      ? { ...anchorFrom }
+      : {
+          x: Math.round(cx - rdx / 2),
+          y: Math.round(cy - rdy / 2),
+        };
+  const newTo =
+    nextStep === 0
+      ? { ...anchorTo }
+      : { x: newFrom.x + rdx, y: newFrom.y + rdy };
+
+  const rotatedBase = { ...target, from: newFrom, to: newTo };
+  if (nextStep === 0) {
+    delete rotatedBase.rotAnchors;
+    delete rotatedBase.rotStep;
+  } else {
+    rotatedBase.rotAnchors = { from: anchorFrom, to: anchorTo };
+    rotatedBase.rotStep = nextStep;
+  }
+
+  // If back at original orientation (0°), no bridge wires are needed
+  if (nextStep === 0) {
+    return {
+      ok: true,
+      rotated: rotatedBase,
+      components: [...others, rotatedBase],
+    };
+  }
+
+  const { ptKeys, uf } = buildOtherNetUnionFind(others);
+  const fromAnchorKey = pointKey(anchorFrom);
+  const toAnchorKey = pointKey(anchorTo);
+  const connectFrom = isPointConnectedToCircuit(others, anchorFrom);
+  const connectTo = isPointConnectedToCircuit(others, anchorTo);
+
+  const fromRoot = connectFrom && ptKeys.has(fromAnchorKey) ? uf.find(fromAnchorKey) : null;
+  const toRoot = connectTo && ptKeys.has(toAnchorKey) ? uf.find(toAnchorKey) : null;
+  const sameNet = Boolean(fromRoot && toRoot && fromRoot === toRoot);
+
+  // Build candidate placements for (newFrom, newTo):
+  // 1. Exact midpoint rotation
+  // 2. For 180° flip on long components (len >= 6), inward shrink keeps it on the original axis
+  // 3. Perpendicular shifts preserve full component length (ideal for sources/switches & tight layouts)
+  const placementCandidates = [{ from: newFrom, to: newTo }];
+  const segLen = Math.hypot(rdx, rdy);
+  const isAxisHoriz = Math.abs(rdx) >= Math.abs(rdy);
+
+  if (nextStep === 2 && segLen >= 6 && (Math.abs(rdx) >= 6 || Math.abs(rdy) >= 6)) {
+    const sx = Math.sign(rdx);
+    const sy = Math.sign(rdy);
+    placementCandidates.push({
+      from: { x: newFrom.x + sx, y: newFrom.y + sy },
+      to: { x: newTo.x - sx, y: newTo.y - sy },
+    });
+  }
+
+  const shiftOffsets = [2, -2, 3, -3, 1, -1, 4, -4, 5, -5, 6, -6];
+  for (const off of shiftOffsets) {
+    const ox = isAxisHoriz ? 0 : off;
+    const oy = isAxisHoriz ? off : 0;
+    placementCandidates.push({
+      from: { x: newFrom.x + ox, y: newFrom.y + oy },
+      to: { x: newTo.x + ox, y: newTo.y + oy },
+    });
+  }
+
+  const makeWiresFromPoly = (poly, role) => {
+    const list = [];
+    if (!poly || !poly.waypoints || poly.waypoints.length < 2) return list;
+    for (let i = 0; i < poly.waypoints.length - 1; i++) {
+      list.push({
+        id: `W_${compId}_${role}${i + 1}`,
+        type: 'wire',
+        from: { ...poly.waypoints[i] },
+        to: { ...poly.waypoints[i + 1] },
+        autoRotateFor: compId,
+        autoRotateRole: role,
+      });
+    }
+    return list;
+  };
+
+  for (const cand of placementCandidates) {
+    const cFrom = cand.from;
+    const cTo = cand.to;
+    if (pointsEqual(cFrom, cTo)) continue;
+
+    const cFromKey = pointKey(cFrom);
+    const cToKey = pointKey(cTo);
+
+    // Ensure neither rotated terminal lands directly on a foreign electrical net
+    if (connectFrom && !sameNet && ptKeys.has(cFromKey) && uf.find(cFromKey) !== fromRoot) {
+      continue;
+    }
+    if (connectTo && !sameNet && ptKeys.has(cToKey) && uf.find(cToKey) !== toRoot) {
+      continue;
+    }
+
+    // Protect the rotated component's body & endpoints against accidental shorts
+    const bodyKeys = new Set(getSegmentPoints(cFrom, cTo).map((p) => pointKey(p)));
+    const forbiddenFromBody = new Set(bodyKeys);
+    forbiddenFromBody.delete(cFromKey);
+    const forbiddenToBody = new Set(bodyKeys);
+    forbiddenToBody.delete(cToKey);
+
+    let fromPoly = null;
+    if (connectFrom && !pointsEqual(anchorFrom, cFrom)) {
+      const forbidden = collectForbiddenPoints(others, uf, fromRoot, forbiddenFromBody);
+      if (!sameNet) forbidden.add(toAnchorKey);
+      fromPoly = findBridgeWaypoints(anchorFrom, cFrom, forbidden);
+      if (!fromPoly) continue;
+    }
+
+    let toPoly = null;
+    if (connectTo && !pointsEqual(anchorTo, cTo)) {
+      const fromUsed =
+        !sameNet && fromPoly
+          ? new Set(fromPoly.points.map((p) => pointKey(p)))
+          : null;
+      const forbidden = collectForbiddenPoints(
+        others,
+        uf,
+        toRoot,
+        forbiddenToBody,
+        fromUsed
+      );
+      if (!sameNet) forbidden.add(fromAnchorKey);
+      toPoly = findBridgeWaypoints(anchorTo, cTo, forbidden);
+      if (!toPoly) continue;
+    }
+
+    const rotatedFinal = { ...rotatedBase, from: cFrom, to: cTo };
+    const newBridges = [
+      ...makeWiresFromPoly(fromPoly, 'F'),
+      ...makeWiresFromPoly(toPoly, 'T'),
+    ];
+    return {
+      ok: true,
+      rotated: rotatedFinal,
+      components: [...others, rotatedFinal, ...newBridges],
+    };
+  }
+
+  return {
+    ok: false,
+    error: `Cannot rotate ${target.id} here without shorting another wire or component.`,
+    components,
+  };
+}
+
+export const CURRENT_DOT_SPACING = 32;
+
+/**
+ * Computes world-space dot speed (px/s) for animated current dots.
+ * Scales monotonically with current magnitude so higher currents move
+ * clearly faster (both across branches and in single-loop circuits),
+ * while zero / sub-nanoamp currents stop completely.
+ */
+export function computeCurrentDotSpeed(amps) {
+  if (!Number.isFinite(amps) || Math.abs(amps) < 1e-9) return 0;
+  const mA = Math.abs(amps) * 1000;
+  const speed = 4 + 8 * Math.pow(mA, 0.48);
+  return Math.min(192, Math.max(10, speed));
+}
+
+/**
+ * Computes animation duration (seconds) for one dot-spacing cycle so
+ * dots travel at the exact same world speed (px/s) regardless of wire length.
+ */
+export function computeCurrentDotDuration(amps, spacing = CURRENT_DOT_SPACING) {
+  const speed = computeCurrentDotSpeed(amps);
+  if (speed <= 0 || !Number.isFinite(spacing) || spacing <= 0) return 0;
+  return spacing / speed;
+}
+
